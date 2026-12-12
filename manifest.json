@@ -1,0 +1,9 @@
+{
+  "id": "quiet-home",
+  "name": "Quiet Home",
+  "version": "0.2.0",
+  "minAppVersion": "1.15.1",
+  "description": "Organize a personal dashboard with shortcuts, tasks, recent notes, and folders.",
+  "author": "Gianni Amato",
+  "isDesktopOnly": false
+}

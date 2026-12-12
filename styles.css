@@ -1,0 +1,547 @@
+.markdown-preview-sizer:has(> .el-pre > .portable-home) > .mod-header > .inline-title,
+.cm-sizer:has(.cm-content .portable-home) > .inline-title {
+  display: none;
+}
+
+.portable-home .portable-home-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-4-2);
+  background: var(--background-primary);
+  padding-block: var(--size-4-2) var(--size-4-3);
+}
+
+.portable-home .portable-home-header-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+  margin-inline-start: auto;
+  gap: var(--size-2-2);
+}
+
+.portable-home .portable-home-header-actions button {
+  min-inline-size: 30px;
+  min-block-size: 30px;
+}
+
+.quiet-secret-path,
+.quiet-secret .quiet-secret-hint {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+}
+
+.quiet-secret-field {
+  display: grid;
+  gap: var(--size-4-1);
+  margin-block-start: var(--size-4-3);
+  font-size: var(--font-ui-small);
+}
+
+.quiet-secret-field input {
+  width: 100%;
+  min-height: 36px;
+}
+
+.quiet-secret-status {
+  margin-block-start: var(--size-4-2);
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+
+.view-actions .quiet-secret-relock {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  color: var(--color-orange);
+  padding-inline: var(--size-4-2);
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-medium);
+}
+
+.view-actions .quiet-secret-relock svg {
+  color: currentColor;
+}
+
+.quiet-secret-locked,
+.quiet-secret-actions {
+  display: flex;
+  gap: var(--size-4-2);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.quiet-secret-actions {
+  justify-content: flex-end;
+  margin-block-start: var(--size-4-4);
+}
+
+.quiet-secret-hint {
+  line-height: 1.5;
+}
+
+.quiet-secret-locked {
+  padding: var(--size-4-3);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+}
+
+.quiet-secret-locked > span:first-child {
+  display: flex;
+  color: var(--text-accent);
+}
+
+.quiet-secret-locked button {
+  margin-inline-start: auto;
+}
+
+.portable-home .portable-home-privacy[aria-pressed="true"] {
+  color: var(--text-accent);
+}
+
+.portable-home .portable-home-header::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block: calc(-1 * max(var(--file-margins-y, 0px), var(--view-top-spacing-markdown, 0px))) 0;
+  background: var(--background-primary);
+  z-index: -1;
+}
+
+.is-phone .portable-home .portable-home-header::before {
+  inset-inline: calc(-1 * var(--file-margins-x, 0px));
+}
+
+.portable-home h1.portable-home-title {
+  margin: 0;
+  font-size: var(--h1-size);
+  overflow-wrap: anywhere;
+}
+
+.portable-home .portable-home-content-section {
+  display: flow-root;
+  isolation: isolate;
+}
+
+.portable-home .portable-home-content-section[hidden],
+.portable-home.portable-home-private > .portable-home-content-section {
+  display: none;
+}
+
+.portable-home .portable-home-content-section:not([hidden]) ~ .portable-home-content-section:not([hidden]) {
+  margin-block-start: var(--size-4-4);
+}
+
+.portable-home .portable-home-content-section :is(
+  .portable-home-priorities > .callout,
+  .portable-home-recent > .bases-embed,
+  .portable-home-folder:last-child > .callout
+) {
+  margin-block-end: 0;
+}
+
+.portable-home .portable-home-shortcuts {
+  margin-block: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--size-2-2) var(--size-4-2);
+}
+
+.portable-home a.portable-home-shortcut {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  min-block-size: 34px;
+  max-inline-size: 100%;
+  padding: var(--size-2-2) var(--size-4-2);
+  border: var(--border-width) solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: var(--font-ui-medium);
+  font-weight: var(--font-semibold);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.portable-home a.portable-home-shortcut:is(:hover, :focus-visible) {
+  background: var(--background-modifier-hover);
+  color: var(--text-accent);
+}
+
+.portable-home .portable-home-shortcut .portable-home-shortcut-icon {
+  flex: none;
+  margin-inline-end: 0;
+  color: var(--text-accent);
+}
+
+.portable-home a.portable-home-shortcut.portable-home-custom-color {
+  background: color-mix(in srgb, var(--portable-home-color) 12%, var(--background-secondary));
+  border-color: color-mix(in srgb, var(--portable-home-color) 30%, var(--background-modifier-border));
+}
+
+.portable-home a.portable-home-shortcut.portable-home-custom-color:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--portable-home-color) 22%, var(--background-secondary));
+  color: var(--text-normal);
+}
+
+.portable-home .portable-home-shortcut.portable-home-custom-color .portable-home-shortcut-icon,
+.portable-home .portable-home-folder .callout.portable-home-custom-color .callout-title,
+.portable-home-settings .portable-home-color-picker.portable-home-custom-color {
+  color: color-mix(in srgb, var(--portable-home-color) 72%, var(--text-normal));
+}
+
+.portable-home .portable-home-folder .callout.portable-home-custom-color {
+  background-color: color-mix(in srgb, var(--portable-home-color) 12%, transparent);
+}
+
+.portable-home-color-swatch {
+  inline-size: var(--size-4-4);
+  block-size: var(--size-4-4);
+  flex: none;
+  border: var(--border-width) solid var(--background-modifier-border);
+  border-radius: 50%;
+  background-color: var(--portable-home-color, transparent);
+}
+
+.portable-home-shortcut-icon {
+  display: inline-flex;
+  vertical-align: text-bottom;
+  margin-inline-end: var(--size-2-2);
+  --icon-size: var(--icon-s);
+}
+
+.portable-home-settings .portable-home-shortcut-card {
+  background: var(--background-secondary);
+  border: var(--border-width) solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  margin-block: var(--size-4-3);
+  padding: var(--size-4-2) var(--size-4-3);
+}
+
+.portable-home-settings .portable-home-shortcut-card > .setting-item:first-child {
+  border-block-start: 0;
+}
+
+.portable-home-settings .portable-home-shortcut-card > .setting-item:first-child .setting-item-name {
+  font-weight: var(--font-semibold);
+}
+
+.portable-home-settings .portable-home-shortcut-card .setting-item-description {
+  overflow-wrap: anywhere;
+}
+
+.portable-home-settings .portable-home-add-shortcut .setting-item-control {
+  padding-block-end: var(--size-4-3);
+}
+
+.portable-home-settings .portable-home-heading-setting select {
+  max-inline-size: min(52vw, 18em);
+}
+
+.portable-home-settings .portable-home-section-title {
+  color: var(--text-normal);
+  font-size: var(--font-ui-medium);
+  font-weight: var(--font-semibold);
+  line-height: var(--line-height-tight);
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+  margin: 0;
+  padding: var(--size-4-3) 0;
+}
+
+.portable-home-settings .portable-home-section-icon,
+.portable-home-settings .portable-home-section-chevron {
+  display: inline-flex;
+  flex: none;
+  --icon-size: var(--icon-s);
+}
+
+.portable-home-settings .portable-home-section-icon {
+  color: var(--text-accent);
+}
+
+.portable-home-settings-row {
+  position: relative;
+}
+
+.portable-home-settings-row + .portable-home-settings-row {
+  border-block-start: var(--border-width) solid var(--background-modifier-border);
+}
+
+.portable-home-settings-label {
+  margin-inline-end: calc(2 * var(--size-4-6));
+}
+
+.portable-home-section-order {
+  position: absolute;
+  inset-block-start: var(--size-4-2);
+  inset-inline-end: var(--size-4-6);
+  display: flex;
+  gap: var(--size-2-1);
+}
+
+.portable-home-section-order button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.portable-home-settings-section summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.portable-home-settings-section summary::-webkit-details-marker {
+  display: none;
+}
+
+.portable-home-settings .portable-home-section-chevron {
+  color: var(--text-muted);
+  margin-inline-start: auto;
+}
+
+.portable-home-settings-section[open] .portable-home-section-chevron {
+  transform: rotate(90deg);
+}
+
+.portable-home-icon-option {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+}
+
+.portable-home .portable-home-configure {
+  padding: var(--size-2-2);
+}
+
+.portable-home :is(.portable-home-priorities, .portable-home-recent, .portable-home-folder) {
+  display: contents;
+}
+
+.portable-home .portable-home-recent .bases-toolbar
+.bases-toolbar-item:not(.bases-toolbar-views-menu, .bases-toolbar-sort-menu, .bases-toolbar-result-count),
+.portable-home .portable-home-recent .bases-toolbar :is(
+  .bases-toolbar-new,
+  .bases-toolbar-new-item,
+  .bases-toolbar-search,
+  .bases-toolbar-search-button,
+  .text-icon-button:has(> svg.lucide-plus),
+  .text-icon-button:has(> svg.lucide-search)
+) {
+  display: none;
+}
+
+.portable-home .portable-home-recent
+.bases-td[data-property="formula.modified_short"] .bases-table-cell {
+  text-align: right;
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+
+.portable-home .portable-home-recent
+.bases-thead .bases-td:nth-child(3) :is(.bases-table-header, .bases-table-header-label) {
+  justify-content: flex-end;
+}
+
+.portable-home .portable-home-recent
+.bases-thead .bases-td:nth-child(3) .bases-table-header-name {
+  text-align: right;
+}
+
+.portable-home :is(.portable-home-priorities, .portable-home-folder) .callout {
+  --callout-padding: var(--size-4-3) var(--size-4-4);
+}
+
+.portable-home .portable-home-priorities > .callout {
+  position: relative;
+  min-block-size: 44px;
+  margin-block-start: 0;
+  padding-inline-end: calc(var(--size-4-6) * 3);
+}
+
+.portable-home .portable-home-priorities .callout-title {
+  position: absolute;
+  inset-block-start: var(--size-4-2);
+  inset-inline-end: var(--size-4-3);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-4-1);
+  min-block-size: 28px;
+  padding-inline: var(--size-4-1);
+  border-radius: var(--radius-s);
+}
+
+.portable-home .portable-home-priorities .callout-title:is(:hover, :focus-visible) {
+  background: var(--background-modifier-hover);
+}
+
+.portable-home .portable-home-priorities .callout-title-inner {
+  display: none;
+}
+
+.portable-home .portable-home-recent .bases-toolbar-views-menu .text-button-label {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.portable-home .portable-home-folder .callout {
+  margin-block: var(--size-4-4);
+}
+
+.portable-home .portable-home-folder:first-child > .callout {
+  margin-block-start: 0;
+}
+
+.portable-home .portable-home-folder .callout-fold {
+  margin-inline-start: auto;
+}
+
+.portable-home .portable-home-folder summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.portable-home .portable-home-folder summary::-webkit-details-marker {
+  display: none;
+}
+
+.portable-home .portable-home-folder details:not([open]) .callout-fold {
+  transform: rotate(-90deg);
+}
+
+.portable-home .portable-home-folder .callout-icon svg {
+  color: currentColor;
+}
+
+.portable-home .portable-home-group,
+.portable-home .portable-home-empty {
+  margin-block-start: var(--size-4-2);
+  font-size: var(--font-ui-small);
+  overflow-wrap: anywhere;
+}
+
+.portable-home .portable-home-group-name {
+  display: flex;
+  align-items: baseline;
+  gap: var(--size-4-1);
+  font-weight: var(--font-semibold);
+}
+
+.portable-home .portable-home-group ul {
+  margin-block: var(--size-4-1) 0;
+  padding-inline-start: 2em;
+}
+
+.portable-home .portable-home-group li {
+  margin-block: 0;
+  line-height: 1.8;
+}
+
+.portable-home .portable-home-group li::marker,
+.portable-home .portable-home-empty {
+  color: var(--text-muted);
+}
+
+.portable-home .portable-home-priorities .callout-content > p {
+  margin-block: 0;
+}
+
+.portable-home .portable-home-priorities .markdown-embed-content .contains-task-list:first-of-type {
+  margin-block-start: 0;
+}
+
+.portable-home .portable-home-priorities .internal-embed {
+  border-inline-start: 0;
+  padding-inline-start: 0;
+}
+
+.portable-home .portable-home-priorities .internal-embed :is(.markdown-embed-title, .markdown-embed-link, h2),
+.portable-home .portable-home-hidden-task {
+  display: none;
+}
+
+@media (max-width: 550px) {
+  .portable-home .portable-home-header-actions button {
+    min-inline-size: 36px;
+    min-block-size: 36px;
+  }
+
+  .portable-home a.portable-home-shortcut {
+    min-block-size: 42px;
+  }
+
+  .portable-home .portable-home-folder .callout-title {
+    min-block-size: 26px;
+  }
+
+  .portable-home .portable-home-recent .bases-tbody
+  .bases-td[data-property="file.folder"] .bases-table-cell {
+    display: block;
+    direction: rtl;
+    text-align: left;
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .portable-home-settings .portable-home-shortcut-card .setting-item-control {
+    flex-wrap: wrap;
+  }
+
+  .portable-home-settings .portable-home-shortcut-card input {
+    max-width: 44vw;
+  }
+}
+
+.portable-home-settings .portable-home-settings-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-4-2);
+  border-block-start: var(--border-width) solid var(--background-modifier-border);
+  padding-block-start: var(--size-4-3);
+}
+
+.portable-home-settings .portable-home-footer-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--size-4-2);
+}
+
+.portable-home-settings .portable-home-footer-actions button {
+  inline-size: auto;
+}
+
+.portable-home-settings .portable-home-review .setting-item-description {
+  overflow-wrap: anywhere;
+}
+
+.portable-home-settings .portable-home-review + .portable-home-footer-actions {
+  justify-content: flex-end;
+  margin-block-start: var(--size-4-3);
+}
+
+.portable-home-settings .portable-home-settings-credit {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.portable-home-settings .portable-home-settings-version {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  margin-block-end: var(--size-4-2);
+}
