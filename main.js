@@ -400,16 +400,23 @@ class HomeBlock extends MarkdownRenderChild {
   onload() {
     this.plugin.blocks.add(this);
     this.containerEl.addClass("portable-home");
+    this.register(this.containerEl.onWindowMigrated(() => {
+      if (!this.folderFrame) return;
+      this.cancelFolderFrame();
+      this.updateFolders();
+    }));
     this.reset();
   }
 
   onunload() {
+    this.cancelFolderFrame();
     this.plugin.blocks.delete(this);
     this.prioritiesComponent = null;
     this.folderViews.clear();
   }
 
   reset() {
+    this.cancelFolderFrame();
     if (this.layout) this.removeChild(this.layout);
     this.layout = this.addChild(new Component());
     this.containerEl.empty();
@@ -721,6 +728,30 @@ class HomeBlock extends MarkdownRenderChild {
     });
     box.open = this.openFolders.has(path);
     return view;
+  }
+
+  cancelFolderFrame() {
+    if (!this.folderFrame) return;
+    const { win, id } = this.folderFrame;
+    this.folderFrame = null;
+    win.cancelAnimationFrame(id);
+  }
+
+  queueFolderUpdate(path, oldPath) {
+    if (!this.folders) return;
+    // Each dashboard follows its own window, even while the main window is hidden.
+    if (!this.folderFrame) {
+      const win = this.containerEl.win;
+      const paths = new Set();
+      const id = win.requestAnimationFrame(() => {
+        this.folderFrame = null;
+        this.updateFolders(paths);
+      });
+      this.folderFrame = { win, id, paths };
+    }
+    for (const changed of [oldPath, path]) {
+      if (changed) this.folderFrame.paths.add(changed.includes("/") ? changed.split("/")[0] : "");
+    }
   }
 
   updateFolders(changedPaths) {
@@ -1185,10 +1216,10 @@ class HomeSettings extends Modal {
     const save = actions.createEl("button", { text: "Save", cls: "mod-cta" });
     save.disabled = true;
     conflicts.forEach(({ label, local, remote }, index) => {
-      const desc = document.createDocumentFragment();
-      desc.createDiv({ text: "Mine · " + describeChange(local) });
-      desc.createDiv({ text: "Incoming · " + describeChange(remote) });
-      new Setting(rows).setName(label).setDesc(desc).addDropdown(menu => {
+      const setting = new Setting(rows).setName(label);
+      setting.descEl.createDiv({ text: "Mine · " + describeChange(local) });
+      setting.descEl.createDiv({ text: "Incoming · " + describeChange(remote) });
+      setting.addDropdown(menu => {
         menu.addOptions({ "": "Choose…", mine: "Mine", incoming: "Incoming" }).onChange(choice => {
           choices[index] = choice;
           save.disabled = choices.includes("");
@@ -1449,11 +1480,7 @@ module.exports = class PortableHome extends Plugin {
     });
     await this.reloadSettings();
     this.unlocked = new UnlockedNotes(this);
-    const resume = () => {
-      if (!document.hidden) void this.reloadSettings();
-    };
-    this.registerDomEvent(window, "focus", resume);
-    this.registerDomEvent(document, "visibilitychange", resume);
+    this.watchSettingsWindows(workspace);
     this.registerMarkdownCodeBlockProcessor(BLOCK, (_source, element, context) => {
       context.addChild(new HomeBlock(this, element, context.sourcePath));
     });
@@ -1485,9 +1512,6 @@ module.exports = class PortableHome extends Plugin {
     if (startingUp && this.settings.openOnStartup) {
       workspace.onLayoutReady(() => { void this.openStartupHome(); });
     }
-    const changedFolders = new Set();
-    let frame;
-    this.register(() => cancelAnimationFrame(frame));
     const refresh = (file, oldPath) => {
       const configured = [...this.settings.shortcuts, this.settings.priorities]
         .some(entry => entry.path === file.path || entry.path.startsWith(`${file.path}/`));
@@ -1495,15 +1519,7 @@ module.exports = class PortableHome extends Plugin {
         for (const block of this.blocks) block.reset();
         return;
       }
-      for (const path of [oldPath, file.path]) {
-        if (path) changedFolders.add(path.includes("/") ? path.split("/")[0] : "");
-      }
-      if (frame !== undefined) return;
-      frame = requestAnimationFrame(() => {
-        frame = undefined;
-        for (const block of this.blocks) block.updateFolders(changedFolders);
-        changedFolders.clear();
-      });
+      for (const block of this.blocks) block.queueFolderUpdate(file.path, oldPath);
     };
     this.registerEvent(this.app.vault.on("create", refresh));
     this.registerEvent(this.app.vault.on("delete", refresh));
@@ -1521,6 +1537,31 @@ module.exports = class PortableHome extends Plugin {
       void this.writeSettings(current => settingsAfterRename(current, oldPath, newPath))
         .then(saved => { if (!saved) refresh(file, oldPath); });
     }));
+  }
+
+  watchSettingsWindows(workspace) {
+    const watchers = new Map();
+    const watch = ({ win, doc }) => {
+      if (watchers.has(win)) return;
+      const listener = this.addChild(new Component());
+      watchers.set(win, listener);
+      const resume = () => {
+        if (!doc.hidden) void this.reloadSettings();
+      };
+      listener.registerDomEvent(win, "focus", resume);
+      listener.registerDomEvent(doc, "visibilitychange", resume);
+    };
+    this.registerEvent(workspace.on("window-open", watch));
+    this.registerEvent(workspace.on("window-close", (_, win) => {
+      const listener = watchers.get(win);
+      if (listener) this.removeChild(listener);
+      watchers.delete(win);
+    }));
+    workspace.onLayoutReady(() => {
+      if (this.disposed) return;
+      watch(workspace.rootSplit);
+      workspace.iterateAllLeaves(leaf => { watch(leaf.getContainer()); });
+    });
   }
 
   async openStartupHome() {
@@ -1551,7 +1592,7 @@ module.exports = class PortableHome extends Plugin {
 
   async openSecret(file, intent = "toggle") {
     if (this.secretModal || this.selectingSecret || this.disposed) return;
-    if (!globalThis.crypto?.subtle) {
+    if (!window.crypto?.subtle) {
       new Notice("Web Crypto is unavailable on this device.");
       return;
     }
