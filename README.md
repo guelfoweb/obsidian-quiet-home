@@ -1,5 +1,7 @@
 # Quiet Home
 
+[View on Obsidian Community](https://community.obsidian.md/plugins/quiet-home)
+
 Turn an Obsidian note into a dashboard for your vault. Pin up to six shortcuts, check off your next three tasks, revisit five recent notes, and browse folders without changing how you organize them.
 
 ![Quiet Home dashboard with shortcuts, tasks, recent notes, and color-coded folders](screenshots/quiet-home.png)
@@ -21,17 +23,32 @@ Click the gear to open **Home settings**. Change the title, choose a folder for 
 
 Requires Obsidian 1.15.1 or later.
 
-1. Create `.obsidian/plugins/quiet-home/` inside your vault.
-2. Copy [main.js](main.js), [manifest.json](manifest.json), and [styles.css](styles.css) into that folder.
+### Install from Obsidian Community (recommended)
+
+1. In Obsidian, open **Settings → Community plugins → Browse**.
+2. Search for **Quiet Home** by Gianni Amato.
+3. Select **Install**, then **Enable**.
+
+If Quiet Home doesn't appear in search, use the manual steps below.
+
+### Manual installation
+
+1. Download `main.js`, `manifest.json`, and `styles.css` from the [latest GitHub release](https://github.com/guelfoweb/obsidian-quiet-home/releases/latest).
+2. Copy the files into `.obsidian/plugins/quiet-home/` inside your vault. Create the folder if needed.
 3. Restart Obsidian and enable **Quiet Home** under **Settings → Community plugins**.
-4. Copy [Home.md](Home.md) into your vault or paste the following block into a note of your choice.
+
+For manual updates, replace only those three files and keep `data.json`.
+
+### Set up your dashboard
+
+After either installation method, copy [Home.md](Home.md) into your vault or paste the following block into a note of your choice.
 
 ````markdown
 ```quiet-home
 ```
 ````
 
-Open the note in Reading view. To update, replace the three plugin files and keep `data.json`.
+Open the note in **Reading view**.
 
 ## Usage
 
