@@ -295,9 +295,9 @@ views:
         direction: ASC
     limit: 5
     columnSize:
-      file.folder: ${Platform.isMobile ? 100 : 300}
-      formula.note_link: ${Platform.isMobile ? 134 : 174}
-      formula.modified_short: ${Platform.isMobile ? 112 : 208}`);
+      file.folder: ${Platform.isPhone ? 100 : 300}
+      formula.note_link: ${Platform.isPhone ? 134 : 174}
+      formula.modified_short: ${Platform.isPhone ? 112 : 208}`);
 }
 
 // QH1 fixes the KDF, tag size and associated data. A new format needs a new version.
