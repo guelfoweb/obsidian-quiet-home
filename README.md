@@ -2,6 +2,8 @@
 
 Turn an Obsidian note into a dashboard for your vault. Pin up to six shortcuts, check off your next three tasks, revisit five recent notes, and browse folders without changing how you organize them.
 
+![Quiet Home dashboard with shortcuts, tasks, recent notes, and color-coded folders](screenshots/quiet-home.png)
+
 ## Install
 
 Requires Obsidian 1.15.1 or later.
