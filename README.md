@@ -4,6 +4,19 @@ Turn an Obsidian note into a dashboard for your vault. Pin up to six shortcuts, 
 
 ![Quiet Home dashboard with shortcuts, tasks, recent notes, and color-coded folders](screenshots/quiet-home.png)
 
+## Features
+
+- **Quick Access** — pin notes and choose each shortcut’s label, icon, color, and position.
+- **Next Actions** — show tasks from a checklist or a single heading within it.
+- **Recent Notes** — see each note’s folder and last edit time. Requires the **Bases** core plugin.
+- **Folders** — browse notes by subfolder, hide folders, and customize their icons and colors.
+
+## Customize Home
+
+Click the gear to open **Home settings**. Change the title, choose a folder for new notes, or open Home on startup. Use the arrows to reorder sections. Expand a section to customize it or hide it from Home.
+
+![Quiet Home settings showing the title, startup option, new note folder, and four collapsed sections with reorder arrows](screenshots/home-settings.png)
+
 ## Install
 
 Requires Obsidian 1.15.1 or later.
@@ -18,18 +31,13 @@ Requires Obsidian 1.15.1 or later.
 ```
 ````
 
-Open the note in Reading view and click the gear. To update, replace the three plugin files and keep `data.json`.
+Open the note in Reading view. To update, replace the three plugin files and keep `data.json`.
 
-## Customize Home
+## Usage
 
-- **Quick Access** — choose notes, labels, icons, colors, and shortcut order.
-- **Next Actions** — select a checklist and optionally limit it to one heading.
-- **Recent Notes** — enable the **Bases** core plugin to see the folder, note, and modification time.
-- **Folders** — expand any top-level folder to browse notes by subfolder. Hide folders or change their icons and colors.
+Use the magnifying glass to open **Quick Switcher** if enabled. Click **+** to create a note in your chosen folder. Click the eye to hide or show dashboard content.
 
-Use the gear to reorder sections, hide them, or open Home on startup. The magnifying glass opens **Quick Switcher** if enabled. **+** creates a note in your chosen folder. The eye hides dashboard content from view.
-
-## Lock a note
+### Lock a note
 
 **Unlock writes readable Markdown to your vault.** Saving, closing the tab, or quitting Obsidian leaves it readable. Sync, backups, and File Recovery may retain readable copies after you lock it again. File names and attachments remain visible.
 
