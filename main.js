@@ -1,6 +1,7 @@
 const {
   Component, FuzzySuggestModal, MarkdownRenderChild, MarkdownRenderer,
-  MarkdownView, Modal, Notice, Platform, Plugin, Setting, TFile, TFolder, getIcon, getIconIds, setIcon
+  MarkdownView, Modal, Notice, Platform, Plugin, Setting, TFile, TFolder,
+  getFrontMatterInfo, getIcon, getIconIds, setIcon
 } = require("obsidian");
 
 const BLOCK = "quiet-home";
@@ -52,7 +53,8 @@ function readSettings(saved) {
         path: asText(shortcut?.path),
         icon: asText(shortcut?.icon).trim(),
         label: asText(shortcut?.label).trim(),
-        color: colors.has(shortcut?.color) ? shortcut.color : ""
+        color: colors.has(shortcut?.color) ? shortcut.color : "",
+        preview: !!asText(shortcut?.path) && shortcut.preview === true
       };
     }),
     quickAccessEnabled: saved?.quickAccessEnabled !== false,
@@ -167,7 +169,8 @@ function mergeShortcuts(lists, pick) {
       path,
       label: pick(name + " label", ...items.map(item => item.label)),
       icon: pick(name + " icon", ...items.map(item => item.icon)),
-      color: pick(name + " color", ...items.map(item => item.color))
+      color: pick(name + " color", ...items.map(item => item.color)),
+      preview: pick(name + " preview", ...items.map(item => item.preview))
     };
   });
 }
@@ -389,6 +392,61 @@ async function sealWithKey(text, key, salt) {
   return envelope;
 }
 
+// A card is one link. Extract plain text instead of running a second Markdown
+// renderer, which could execute code blocks, fetch remote images or embed Home.
+const PREVIEW_BYTES = 1024 * 1024;
+const PREVIEW_LINES = 4;
+
+function previewExcerpt(text, basename, title) {
+  const start = getFrontMatterInfo(text).contentStart;
+  const body = text.slice(start, start + 8192)
+    .replace(/%%[\s\S]*?(?:%%|$)|<!--[\s\S]*?(?:-->|$)/g, "");
+  const lines = [];
+  let fence = "";
+  let coverSource = "";
+  for (const raw of body.split(/\r?\n/)) {
+    let line = raw.trim().replace(/^(?:>\s*)+/, "");
+    if (!line) continue;
+    if (fence) {
+      if (line.startsWith(fence) && !line.replace(/^[~\x60]+/, "").trim()) fence = "";
+      continue;
+    }
+    const opening = /^(\x60{3,}|~{3,})/.exec(line);
+    if (opening) {
+      fence = opening[1];
+      continue;
+    }
+    if (/^(?:[-=_* ]{3,}|[| :\t-]*\|[| :\t-]*)$/.test(line)) continue;
+    if (line.includes("![")) coverSource += line + "\n";
+    line = line.slice(0, 512)
+      .replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, "")
+      .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, path, alias) => alias || path)
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/<[^>]+>|\*\*|__|\x60|~~/g, "")
+      .replace(/^#{1,6}\s+|^\[![^\]]+\][+-]?\s*|^\||\|$/g, "")
+      .replace(/\s*\|\s*/g, " · ").trim();
+    if (!line || (!lines.length && (line === basename || line === title))) continue;
+    const task = /^[-+*]\s+\[([ xX])\]\s+/.exec(line);
+    if (task) line = line.slice(task[0].length);
+    else line = line.replace(/^[-+*]\s+/, "• ");
+    lines.push({ text: line, done: task ? task[1] !== " " : null });
+    if (lines.length === PREVIEW_LINES) break;
+  }
+  return { lines, coverSource };
+}
+
+function previewImage(app, file, source) {
+  if (!source) return null;
+  const embeds = app.metadataCache.getFileCache(file)?.embeds ?? [];
+  for (const { link, original } of embeds) {
+    if (!source.includes(original) || /^(?:[a-z][\w+.-]*:|\/\/)/i.test(link)) continue;
+    if (!/\.(?:png|jpe?g|webp|gif|avif)$/i.test(link)) continue;
+    const image = app.metadataCache.getFirstLinkpathDest(link, file.path);
+    if (image instanceof TFile && image.stat.size <= 8 * 1024 * 1024) return image;
+  }
+  return null;
+}
+
 class HomeBlock extends MarkdownRenderChild {
   constructor(plugin, element, source) {
     super(element);
@@ -411,12 +469,14 @@ class HomeBlock extends MarkdownRenderChild {
   onunload() {
     this.cancelFolderFrame();
     this.plugin.blocks.delete(this);
+    this.previews = [];
     this.prioritiesComponent = null;
     this.folderViews.clear();
   }
 
   reset() {
     this.cancelFolderFrame();
+    this.previews = [];
     if (this.layout) this.removeChild(this.layout);
     this.layout = this.addChild(new Component());
     this.containerEl.empty();
@@ -564,6 +624,7 @@ class HomeBlock extends MarkdownRenderChild {
   updatePrivacy() {
     const hidden = this.plugin.privacyEnabled;
     this.containerEl.classList.toggle("portable-home-private", hidden);
+    for (const card of this.previews) void this.refreshPreview(card);
     const label = hidden ? "Show Home content" : "Hide Home content";
     this.privacyButton.setAttrs({ "aria-label": label, title: label, "aria-pressed": String(hidden) });
     setIcon(this.privacyButton, hidden ? "eye-off" : "eye");
@@ -588,20 +649,86 @@ class HomeBlock extends MarkdownRenderChild {
   }
 
   renderShortcuts(container) {
-    let row;
+    const row = container.createDiv("portable-home-shortcuts");
+    const grid = container.createDiv("portable-home-previews");
     for (const shortcut of this.plugin.settings.shortcuts) {
       const file = this.plugin.note(shortcut.path);
       if (!file || file.path === this.source) continue;
-      row ??= container.createEl("p", { cls: "portable-home-shortcuts" });
-      const link = this.noteLink(row, file, "portable-home-shortcut");
+      const link = this.noteLink(shortcut.preview ? grid : row, file, "portable-home-shortcut");
       applyColor(link, shortcut.color);
+      const title = shortcut.label || file.basename;
+      const heading = shortcut.preview ? link.createSpan("portable-home-preview-heading") : link;
       if (shortcut.icon) {
-        const glyph = link.createSpan({ cls: "portable-home-shortcut-icon", attr: { "aria-hidden": "true" } });
+        const glyph = heading.createSpan({ cls: "portable-home-shortcut-icon", attr: { "aria-hidden": "true" } });
         const svg = getIcon(shortcut.icon);
         if (svg) glyph.appendChild(svg);
         else glyph.setText(shortcut.icon);
       }
-      link.appendText(shortcut.label || file.basename);
+      if (!shortcut.preview) {
+        link.appendText(title);
+        continue;
+      }
+      heading.createSpan({ cls: "portable-home-preview-title", text: title });
+      setIcon(heading.createSpan({ cls: "portable-home-preview-pin", attr: { "aria-hidden": "true" } }), "pin");
+      const body = link.createSpan("portable-home-preview-body");
+      const card = { file, link, title, body };
+      this.previews.push(card);
+      void this.refreshPreview(card);
+    }
+    if (!row.childElementCount) row.remove();
+    if (this.previews.length > 4) grid.addClass("is-multirow");
+    if (!grid.childElementCount) grid.remove();
+  }
+
+  async refreshPreview(card) {
+    const { file, link, body, title } = card;
+    const { app, unlocked } = this.plugin;
+    const request = Symbol();
+    card.request = request;
+    const clear = () => {
+      body.empty();
+      card.cover?.remove();
+      card.cover = null;
+    };
+    if (this.plugin.privacyEnabled) return clear();
+    const isCurrent = () => !this.plugin.disposed && card.request === request && this.previews.includes(card);
+    try {
+      const read = !unlocked.isProtected(file) && file.stat.size <= PREVIEW_BYTES;
+      const text = read ? await app.vault.cachedRead(file) : null;
+      if (!isCurrent()) return;
+      clear();
+      if (unlocked.isProtected(file) || (text !== null && hasEnvelope(text))) {
+        setIcon(body.createSpan({ attr: { "aria-hidden": "true" } }), "lock");
+        body.appendText("Preview hidden");
+        return;
+      }
+      if (text === null) return body.setText("Open note to read");
+      const { lines, coverSource } = previewExcerpt(text, file.basename, title);
+      const image = previewImage(app, file, coverSource);
+      if (image) {
+        const cover = link.createEl("img", {
+          cls: "portable-home-preview-cover", attr: { alt: "", loading: "lazy", decoding: "async" }
+        });
+        card.cover = cover;
+        link.prepend(cover);
+        cover.addEventListener("error", () => cover.remove(), { once: true });
+        cover.src = app.vault.getResourcePath(image);
+      }
+      if (!lines.length && !image) body.setText(text.trim() ? "Open note to read" : "Empty note");
+      for (const line of lines) {
+        const item = body.createSpan("portable-home-preview-line");
+        if (line.done !== null) {
+          item.addClass("is-task");
+          if (line.done) item.addClass("is-done");
+          const icon = item.createSpan({ attr: { role: "img", "aria-label": line.done ? "Completed" : "To do" } });
+          setIcon(icon, line.done ? "square-check" : "square");
+        }
+        item.createSpan({ text: line.text });
+      }
+    } catch {
+      if (!isCurrent()) return;
+      clear();
+      body.setText("Preview unavailable");
     }
   }
 
@@ -809,6 +936,8 @@ class UnlockedNotes {
     this.app = plugin.app;
     this.entries = new Map();
     this.buttons = new Map();
+    const paths = this.app.loadLocalStorage(UNLOCKED_PATHS);
+    this.restoring = new Set(Array.isArray(paths) ? paths : []);
     const { workspace, vault } = this.app;
     plugin.registerEvent(workspace.on("file-open", () => this.updateButtons()));
     plugin.registerEvent(workspace.on("layout-change", () => this.updateButtons()));
@@ -835,11 +964,16 @@ class UnlockedNotes {
     workspace.onLayoutReady(() => void this.restore());
   }
 
+  isProtected(file) {
+    const target = this.plugin.secretModal?.target;
+    return this.entries.has(file) || this.restoring.has(file.path) ||
+      (target?.file === file && !!target.sealed);
+  }
+
   async restore() {
-    const paths = this.app.loadLocalStorage(UNLOCKED_PATHS);
-    if (!Array.isArray(paths)) return;
+    if (!this.restoring.size) return;
     let count = 0;
-    for (const path of paths) {
+    for (const path of this.restoring) {
       if (this.plugin.disposed) return;
       const file = typeof path === "string" && this.plugin.note(path);
       if (!file) continue;
@@ -856,6 +990,7 @@ class UnlockedNotes {
       }
     }
     if (this.plugin.disposed) return;
+    this.restoring.clear();
     this.changed();
     if (count) new Notice(count === 1 ? "One note is still unlocked. Use Lock in its toolbar." :
       count + " notes are still unlocked. Use Lock in each note’s toolbar.");
@@ -1287,6 +1422,12 @@ class HomeSettings extends Modal {
       this.addColorButton(options, title, shortcut.color, color => { shortcut.color = color; });
       options.addText(input => input.setPlaceholder("Default: note title").setValue(shortcut.label)
         .onChange(value => { shortcut.label = value; }));
+      if (shortcut.path) {
+        new Setting(card).setName("Pin with preview").addToggle(toggle => toggle
+          .setTooltip(`Show a preview card for ${shortcut.label || shortcut.path}`)
+          .setValue(shortcut.preview)
+          .onChange(enabled => { shortcut.preview = enabled; }));
+      }
     });
     if (this.visibleShortcuts < SHORTCUT_LIMIT) {
       new Setting(shortcuts).setClass("portable-home-add-shortcut")
@@ -1441,6 +1582,7 @@ class HomeSettings extends Modal {
 
   setNote(target, path) {
     if (target === this.draft.priorities && target.path !== path) target.heading = "";
+    if ("preview" in target && target.path !== path) target.preview = false;
     target.path = path;
     this.draw();
   }
@@ -1524,6 +1666,7 @@ module.exports = class PortableHome extends Plugin {
     this.registerEvent(this.app.vault.on("create", refresh));
     this.registerEvent(this.app.vault.on("delete", refresh));
     this.registerEvent(this.app.metadataCache.on("changed", file => {
+      this.refreshPreviews(file);
       if (file.path === this.settings.priorities.path) {
         for (const block of this.blocks) block.renderPriorities();
       }
@@ -1537,6 +1680,14 @@ module.exports = class PortableHome extends Plugin {
       void this.writeSettings(current => settingsAfterRename(current, oldPath, newPath))
         .then(saved => { if (!saved) refresh(file, oldPath); });
     }));
+  }
+
+  refreshPreviews(file) {
+    for (const block of this.blocks) {
+      for (const card of block.previews) {
+        if (card.file === file) void block.refreshPreview(card);
+      }
+    }
   }
 
   watchSettingsWindows(workspace) {
@@ -1693,6 +1844,7 @@ module.exports = class PortableHome extends Plugin {
         this.unlocked.forget(file);
         new Notice("Note locked.");
       }
+      this.refreshPreviews(file);
       const views = noteViews(this.app, file);
       const recent = workspace.getMostRecentLeaf();
       const destination = views.find(view => view.leaf === recent)?.leaf ?? views[0]?.leaf;
