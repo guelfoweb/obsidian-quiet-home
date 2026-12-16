@@ -1,71 +1,72 @@
-# Quiet Home
+# 🏡 Quiet Home
 
-[View on Obsidian Community](https://community.obsidian.md/plugins/quiet-home)
+[Obsidian Community](https://community.obsidian.md/plugins/quiet-home) · [Install](#install) · [Releases](https://github.com/guelfoweb/obsidian-quiet-home/releases)
 
-Turn an Obsidian note into a dashboard for your vault. Pin up to six shortcuts, check off your next three tasks, revisit five recent notes, and browse folders without changing how you organize them.
+Open one note and pick up where you left off. Quiet Home brings your favorite notes, next three tasks, five recent notes, and folders together in Obsidian.
 
-![Quiet Home dashboard with shortcuts, tasks, recent notes, and color-coded folders](screenshots/quiet-home.png)
-
-## Features
-
-- **Quick Access** — pin notes and choose each shortcut’s label, icon, color, and position.
-- **Next Actions** — show tasks from a checklist or a single heading within it.
-- **Recent Notes** — see each note’s folder and last edit time. Requires the **Bases** core plugin.
-- **Folders** — browse notes by subfolder, hide folders, and customize their icons and colors.
-
-## Customize Home
-
-Click the gear to open **Home settings**. Change the title, choose a folder for new notes, or open Home on startup. Use the arrows to reorder sections. Expand a section to customize it or hide it from Home.
-
-![Quiet Home settings showing the title, startup option, new note folder, and four collapsed sections with reorder arrows](screenshots/home-settings.png)
+![Quiet Home with three shortcuts, three pinned cards, tasks, recent notes, and folders](screenshots/quiet-home.png)
 
 ## Install
 
-Requires Obsidian 1.15.1 or later.
-
-### Install from Obsidian Community (recommended)
-
-1. In Obsidian, open **Settings → Community plugins → Browse**.
-2. Search for **Quiet Home** by Gianni Amato.
-3. Select **Install**, then **Enable**.
-
-If Quiet Home doesn't appear in search, use the manual steps below.
-
-### Manual installation
-
-1. Download `main.js`, `manifest.json`, and `styles.css` from the [latest GitHub release](https://github.com/guelfoweb/obsidian-quiet-home/releases/latest).
-2. Copy the files into `.obsidian/plugins/quiet-home/` inside your vault. Create the folder if needed.
-3. Restart Obsidian and enable **Quiet Home** under **Settings → Community plugins**.
-
-For manual updates, replace only those three files and keep `data.json`.
-
-### Set up your dashboard
-
-After either installation method, copy [Home.md](Home.md) into your vault or paste the following block into a note of your choice.
+1. In Obsidian 1.15.1 or later, open **Settings → Community plugins → Browse**.
+2. Find **Quiet Home** by Gianni Amato. Select **Install**, then **Enable**.
+3. Copy [Home.md](Home.md) into your vault or paste this block into a note.
 
 ````markdown
 ```quiet-home
 ```
 ````
 
-Open the note in **Reading view**.
+Open the note in **Reading view**. Select the gear to customize Home.
 
-## Usage
+<details>
+<summary>Manual installation and updates</summary>
 
-Use the magnifying glass to open **Quick Switcher** if enabled. Click **+** to create a note in your chosen folder. Click the eye to hide or show dashboard content.
+Copy `main.js`, `manifest.json`, and `styles.css` from the [latest release](https://github.com/guelfoweb/obsidian-quiet-home/releases/latest) into `.obsidian/plugins/quiet-home/` in your vault. Restart Obsidian and enable **Quiet Home** under **Community plugins**.
 
-### Lock a note
+For updates, replace only those three files. Keep `data.json` to preserve your settings.
 
-**Unlock writes readable Markdown to your vault.** Saving, closing the tab, or quitting Obsidian leaves it readable. Sync, backups, and File Recovery may retain readable copies after you lock it again. File names and attachments remain visible.
+</details>
 
-1. Click the lock on Home and choose a Markdown note up to 4 MiB.
-2. Enter a password of at least 15 characters twice and click **Lock**. Keep the password safe. There is no password reset.
-3. Select **Unlock** in Reading view to edit normally. Click **Lock** in the note toolbar when finished.
+## 📌 Pin a note
 
-Quiet Home encrypts note contents locally with AES-256-GCM. It remembers unlocked note paths on this device and keeps the key in memory. If you restart Obsidian while a note is unlocked, set a password again when locking it.
+Keep **To Do** one tap away. Give your project checklist a card you can read at a glance.
 
-## Settings and sync
+In **Home settings → Quick Access**, choose up to six notes. Pick an icon and color for each. In **v0.2.1** and later, turn on **Pin with preview** for any shortcut and select **Save**.
 
-Quiet Home works offline. To sync settings, install the same version on each device and include `.obsidian/plugins/quiet-home/data.json` in your sync tool. Home refreshes when this file changes. If two edits conflict, choose **Mine** or **Incoming** and save.
+Cards show text, checklist items, or an image from your vault. They refresh as you edit. Tap a card to open its note.
 
-[MIT License](LICENSE) · [Gianni Amato](https://github.com/guelfoweb)
+| Quick Access settings | On your phone |
+| --- | --- |
+| ![Previews on for Launch and off for To Do](screenshots/home-settings.png) | ![Four preview cards in two columns](screenshots/quiet-home-mobile.png) |
+
+## Make it yours
+
+- **Next Actions** — Pick a checklist or heading. Checking off a task updates the original note.
+- **Recent Notes** — Reopen your five most recently edited notes. Enable the **Bases** core plugin for this table.
+- **Folders** — Browse by subfolder, hide folders, or choose custom icons and colors.
+
+Use the gear to reorder sections, choose where **+** creates notes, or open Home at startup. The magnifying glass opens **Quick Switcher**. The eye hides Home while you share your screen.
+
+## 🔒 Lock a note
+
+Select the lock, choose a Markdown note up to 4 MiB, and enter a password of at least 15 characters twice. **There is no password reset.**
+
+**Unlock** writes readable Markdown to your vault. Select **Lock** in the note toolbar when finished. Saving or closing leaves it readable.
+
+<details>
+<summary>Privacy and sync</summary>
+
+Quiet Home encrypts note contents locally with AES-256-GCM. File names and attachments stay visible. Sync, backups, and File Recovery may retain readable copies.
+
+Previews stay hidden for encrypted notes and notes Quiet Home remembers unlocking on this device. Readable copies synced from another device can appear on cards.
+
+The key stays in memory. After restarting with a note unlocked, set a password again when locking it.
+
+Quiet Home works offline. To share settings, install the same version on each device and sync `.obsidian/plugins/quiet-home/data.json`. Resolve conflicting edits with **Mine** or **Incoming**.
+
+</details>
+
+---
+
+Made by [Gianni Amato](https://github.com/guelfoweb) · [MIT License](LICENSE)
