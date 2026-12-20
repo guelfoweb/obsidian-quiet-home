@@ -54,8 +54,16 @@ Select the lock, choose a Markdown note up to 4 MiB, and enter a password of at 
 
 **Unlock** writes readable Markdown to your vault. Select **Lock** in the note toolbar when finished. Saving or closing leaves it readable.
 
+## Privacy
+
+Quiet Home runs locally, collects no analytics, and sends no vault data to the developer.
+
+It lists note and folder paths for browsing and search. It reads the notes you choose for previews and tasks. Obsidian renders embedded checklists, which may include external content.
+
+Shortcut paths and preferences are saved in `.obsidian/plugins/quiet-home/data.json`. Obsidian stores the paths of unlocked notes locally on this device. The eye button hides the dashboard on screen without encrypting files.
+
 <details>
-<summary>Privacy and sync</summary>
+<summary>Locked notes, backups and sync</summary>
 
 Quiet Home encrypts note contents locally with AES-256-GCM. File names and attachments stay visible. Sync, backups, and File Recovery may retain readable copies.
 
@@ -63,7 +71,7 @@ Previews stay hidden for encrypted notes and notes Quiet Home remembers unlockin
 
 The key stays in memory. After restarting with a note unlocked, set a password again when locking it.
 
-Quiet Home works offline. To share settings, install the same version on each device and sync `.obsidian/plugins/quiet-home/data.json`. Resolve conflicting edits with **Mine** or **Incoming**.
+To share settings, install the same version on each device and sync only the plugin’s `data.json` alongside your notes. Resolve conflicting edits with **Mine** or **Incoming**.
 
 </details>
 

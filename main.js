@@ -458,6 +458,15 @@ class HomeBlock extends MarkdownRenderChild {
   onload() {
     this.plugin.blocks.add(this);
     this.containerEl.addClass("portable-home");
+    // Obsidian may render the block before attaching it to a note.
+    const markHome = () => {
+      const el = this.containerEl;
+      const host = el.closest(".markdown-preview-sizer, .cm-sizer");
+      const topLevel = el.matches(".markdown-preview-sizer > .el-pre > *, .cm-content > .cm-embed-block > *");
+      this.setTitleHost(topLevel && !el.closest(".internal-embed") ? host : null);
+    };
+    this.register(this.containerEl.onNodeInserted(markHome));
+    markHome();
     this.register(this.containerEl.onWindowMigrated(() => {
       if (!this.folderFrame) return;
       this.cancelFolderFrame();
@@ -469,9 +478,21 @@ class HomeBlock extends MarkdownRenderChild {
   onunload() {
     this.cancelFolderFrame();
     this.plugin.blocks.delete(this);
+    this.setTitleHost(null);
     this.previews = [];
     this.prioritiesComponent = null;
     this.folderViews.clear();
+  }
+
+  setTitleHost(host) {
+    const previous = this.titleHost;
+    if (previous === host) return;
+    this.titleHost = host;
+    // During a refresh two blocks can briefly share the same view.
+    if (previous && ![...this.plugin.blocks].some(block => block.titleHost === previous)) {
+      previous.removeClass("quiet-home-view");
+    }
+    host?.addClass("quiet-home-view");
   }
 
   reset() {
