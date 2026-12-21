@@ -307,8 +307,7 @@
 }
 
 .portable-home .portable-home-shortcut.portable-home-custom-color .portable-home-shortcut-icon,
-.portable-home .portable-home-folder .callout.portable-home-custom-color .callout-title,
-.portable-home-settings .portable-home-color-picker.portable-home-custom-color {
+.portable-home .portable-home-folder .callout.portable-home-custom-color .callout-title {
   color: color-mix(in srgb, var(--portable-home-color) 72%, var(--text-normal));
 }
 
@@ -332,99 +331,226 @@
   --icon-size: var(--icon-s);
 }
 
-.portable-home-settings .portable-home-shortcut-card {
-  background: var(--background-secondary);
-  border: var(--border-width) solid var(--background-modifier-border);
-  border-radius: var(--radius-m);
-  margin-block: var(--size-4-3);
-  padding: var(--size-4-2) var(--size-4-3);
-}
-
-.portable-home-settings .portable-home-shortcut-card > .setting-item:first-child {
-  border-block-start: 0;
-}
-
-.portable-home-settings .portable-home-shortcut-card > .setting-item:first-child .setting-item-name {
-  font-weight: var(--font-semibold);
-}
-
-.portable-home-settings .portable-home-shortcut-card .setting-item-description {
-  overflow-wrap: anywhere;
-}
-
-.portable-home-settings .portable-home-add-shortcut .setting-item-control {
-  padding-block-end: var(--size-4-3);
-}
-
-.portable-home-settings .portable-home-heading-setting select {
-  max-inline-size: min(52vw, 18em);
-}
-
-.portable-home-settings .portable-home-section-title {
-  color: var(--text-normal);
-  font-size: var(--font-ui-medium);
-  font-weight: var(--font-semibold);
-  line-height: var(--line-height-tight);
+.portable-home-settings .modal-title {
   display: flex;
   align-items: center;
   gap: var(--size-4-2);
-  margin: 0;
-  padding: var(--size-4-3) 0;
+  overflow-wrap: anywhere;
 }
 
-.portable-home-settings .portable-home-section-icon,
-.portable-home-settings .portable-home-section-chevron {
-  display: inline-flex;
-  flex: none;
-  --icon-size: var(--icon-s);
+.portable-home-settings .qh-version,
+.portable-home-settings .qh-help,
+.portable-home-settings .qh-footer,
+.portable-home-settings .qh-add {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
 }
 
-.portable-home-settings .portable-home-section-icon {
-  color: var(--text-accent);
+.portable-home-settings .qh-help,
+.portable-home-settings .qh-version {
+  margin-block-end: var(--size-4-3);
 }
 
-.portable-home-settings-row {
-  position: relative;
+.portable-home-settings .qh-row,
+.portable-home-settings .qh-item,
+.portable-home-settings .qh-add,
+.portable-home-settings .qh-footer,
+.portable-home-settings .qh-status {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
 }
 
-.portable-home-settings-row + .portable-home-settings-row {
+.portable-home-settings button.qh-row {
+  flex: 1;
+  inline-size: 100%;
+  min-inline-size: 0;
+  block-size: auto;
+  min-block-size: 48px;
+  padding: var(--size-4-2) var(--size-4-1);
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--text-normal);
+  font-size: var(--font-ui-medium);
+  text-align: start;
+  justify-content: flex-start;
+  white-space: normal;
+}
+
+.portable-home-settings .qh-screen > button.qh-row,
+.portable-home-settings .qh-screen > .qh-item,
+.portable-home-settings .qh-list > .qh-item {
   border-block-start: var(--border-width) solid var(--background-modifier-border);
 }
 
-.portable-home-settings-label {
-  margin-inline-end: calc(2 * var(--size-4-6));
+.portable-home-settings button.qh-row:hover {
+  background: var(--background-modifier-hover);
 }
 
-.portable-home-section-order {
-  position: absolute;
-  inset-block-start: var(--size-4-2);
-  inset-inline-end: var(--size-4-6);
-  display: flex;
-  gap: var(--size-2-1);
+.portable-home-settings button.qh-row:focus-visible,
+.portable-home-settings .clickable-icon:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
 }
 
-.portable-home-section-order button:disabled {
-  opacity: 0.3;
-  cursor: default;
+.portable-home-settings .qh-icon,
+.portable-home-settings .qh-chevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--portable-home-color, var(--text-accent));
+  --icon-size: 16px;
 }
 
-.portable-home-settings-section summary {
-  cursor: pointer;
-  list-style: none;
+.portable-home-settings .qh-chevron {
+  color: var(--text-muted);
+  --icon-size: 14px;
 }
 
-.portable-home-settings-section summary::-webkit-details-marker {
+.portable-home-settings .qh-name {
+  font-weight: var(--font-medium);
+  margin-inline-end: auto;
+  overflow-wrap: anywhere;
+}
+
+.portable-home-settings .qh-detail {
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-normal);
+  text-align: end;
+  max-inline-size: 62%;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.portable-home-settings .qh-item {
+  min-block-size: 48px;
+  gap: var(--size-4-2);
+}
+
+.portable-home-settings button.clickable-icon {
+  min-inline-size: 32px;
+  min-block-size: 32px;
+}
+
+.portable-home-settings button.clickable-icon.qh-handle {
+  touch-action: none;
+  cursor: grab;
+}
+
+.portable-home-settings .qh-dragging {
+  opacity: 0.6;
+  background-color: var(--background-modifier-hover);
+}
+
+.portable-home-settings .qh-drop-before {
+  box-shadow: inset 0 2px var(--interactive-accent);
+}
+
+.portable-home-settings .qh-drop-after {
+  box-shadow: inset 0 -2px var(--interactive-accent);
+}
+
+.portable-home-settings .qh-footer,
+.portable-home-settings .qh-add {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding-block-start: var(--size-4-3);
+  border-block-start: var(--border-width) solid var(--background-modifier-border);
+}
+
+.portable-home-settings .qh-add button,
+.portable-home-settings .qh-status button {
+  inline-size: auto;
+  margin-block: 0;
+}
+
+.portable-home-settings .qh-footer {
+  margin-block-start: var(--size-4-2);
+  min-block-size: 34px;
+}
+
+.portable-home-settings .qh-status {
+  margin-inline-start: auto;
+  flex-wrap: wrap;
+}
+
+.portable-home-settings .qh-status .qh-icon {
+  color: var(--text-success);
+  --icon-size: 14px;
+}
+
+.portable-home-settings .qh-sample {
+  padding-block: var(--size-4-3);
+  border-block-start: var(--border-width) solid var(--background-modifier-border);
+}
+
+.portable-home-settings .qh-sample:empty {
   display: none;
 }
 
-.portable-home-settings .portable-home-section-chevron {
-  color: var(--text-muted);
-  margin-inline-start: auto;
+.portable-home-settings .qh-sample .portable-home-shortcut {
+  pointer-events: none;
 }
 
-.portable-home-settings-section[open] .portable-home-section-chevron {
-  transform: rotate(90deg);
+.portable-home-settings button.qh-remove,
+.portable-home-settings .qh-error {
+  color: var(--text-error);
 }
+
+.portable-home-settings .setting-item-description {
+  overflow-wrap: anywhere;
+}
+
+.portable-home-settings .setting-item-control input,
+.portable-home-settings .setting-item-control select {
+  max-inline-size: min(46vw, 18em);
+}
+
+@media (max-width: 550px) {
+  .portable-home-settings button.clickable-icon {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+
+  .portable-home-settings button.qh-row,
+  .portable-home-settings .qh-item {
+    min-block-size: 52px;
+  }
+
+  .portable-home-settings .qh-detail {
+    max-inline-size: 52%;
+  }
+}
+
+.is-phone .portable-home-settings .modal-title > button {
+  position: absolute;
+  inset-inline-start: var(--size-4-3);
+  inset-block-start: var(--size-4-3);
+}
+
+.is-phone .portable-home-settings .modal-title > span {
+  min-inline-size: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.is-phone .portable-home-settings .qh-text .setting-item-control input {
+  max-inline-size: 100%;
+  inline-size: 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .portable-home-settings .qh-screen {
+    animation: qh-screen-in 120ms ease-out;
+  }
+}
+
+@keyframes qh-screen-in {
+  from { opacity: 0.7; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+
 
 .portable-home-icon-option {
   display: flex;
@@ -617,52 +743,4 @@
     overflow: hidden;
     white-space: nowrap;
   }
-
-  .portable-home-settings .portable-home-shortcut-card .setting-item-control {
-    flex-wrap: wrap;
-  }
-
-  .portable-home-settings .portable-home-shortcut-card input {
-    max-width: 44vw;
-  }
-}
-
-.portable-home-settings .portable-home-settings-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--size-4-2);
-  border-block-start: var(--border-width) solid var(--background-modifier-border);
-  padding-block-start: var(--size-4-3);
-}
-
-.portable-home-settings .portable-home-footer-actions {
-  display: flex;
-  align-items: center;
-  flex: none;
-  gap: var(--size-4-2);
-}
-
-.portable-home-settings .portable-home-footer-actions button {
-  inline-size: auto;
-}
-
-.portable-home-settings .portable-home-review .setting-item-description {
-  overflow-wrap: anywhere;
-}
-
-.portable-home-settings .portable-home-review + .portable-home-footer-actions {
-  justify-content: flex-end;
-  margin-block-start: var(--size-4-3);
-}
-
-.portable-home-settings .portable-home-settings-credit {
-  color: var(--text-muted);
-  font-size: var(--font-ui-small);
-}
-
-.portable-home-settings .portable-home-settings-version {
-  color: var(--text-muted);
-  font-size: var(--font-ui-small);
-  margin-block-end: var(--size-4-2);
 }

@@ -24,6 +24,7 @@ jobs:
       - name: Check release files
         run: |
           node --check main.js
+          node --test tests/*.test.cjs
           node <<'NODE'
           const assert = require('node:assert/strict');
           const fs = require('node:fs');

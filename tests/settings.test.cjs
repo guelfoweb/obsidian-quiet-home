@@ -1,0 +1,184 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+// Exercise the shipped plugin, including its read/merge/write queue. Only the
+// Obsidian UI and vault adapter are replaced. No vault or network is needed.
+class UI {}
+class File {
+  constructor(name) { this.path = name; this.extension = "md"; }
+}
+const obsidian = {
+  Plugin: UI, Modal: UI, FuzzySuggestModal: UI, MarkdownRenderChild: UI, TFile: File,
+  Notice: class { constructor(message) { this.message = message; } }
+};
+const code = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
+const { Home, SettingsEditor, readSettings, addShortcut, restoreShortcut } = vm.runInNewContext(
+  code + "\n;({ Home: module.exports, SettingsEditor, readSettings, addShortcut, restoreShortcut })",
+  { module: {}, require: id => { assert.equal(id, "obsidian"); return obsidian; },
+    TextEncoder, TextDecoder, console: { warn() {} }, setTimeout, clearTimeout }
+);
+
+function setup(data = { title: "Desk" }) {
+  const plugin = new Home();
+  const disk = { data: structuredClone(data), writes: 0 };
+  const adapter = {
+    async exists() { return disk.data !== null; },
+    async process(_, change) {
+      if (disk.block) await disk.block;
+      if (disk.fail) throw new Error("Write failed");
+      disk.data = JSON.parse(change(JSON.stringify(disk.data)));
+      disk.writes++;
+    }
+  };
+  Object.assign(plugin, {
+    app: { vault: { adapter } }, blocks: new Set(), settings: readSettings(data),
+    settingsWrite: Promise.resolve(), hasSettingsFile: data !== null,
+    saveData: async value => { disk.data = structuredClone(value); disk.writes++; }
+  });
+  const updates = [];
+  const editor = new SettingsEditor(plugin, status => updates.push(status));
+  return { plugin, disk, editor, updates };
+}
+
+test("opening, navigating and closing leave the existing settings file untouched", async () => {
+  const { editor, disk, updates } = setup({ title: "Daily", shortcuts: [{ path: "A.md" }] });
+  await editor.flush();
+  assert.equal(disk.writes, 0);
+  assert.equal(updates.length, 0);
+  assert.equal(disk.data.shortcuts.length, 1);
+});
+
+test("a fresh vault gets settings on its first edit", async () => {
+  const { editor, disk } = setup(null);
+  editor.draft.openOnStartup = true;
+  editor.changed();
+  await editor.flush();
+  assert.equal(disk.data.openOnStartup, true);
+  assert.equal(disk.data.shortcuts.length, 6);
+  assert.equal(disk.writes, 1);
+});
+
+test("text waits for idle, coalesces typing and flushes before the timer on close", async () => {
+  const { editor, disk, updates } = setup();
+  for (const title of ["P", "Pl", "Plan"]) {
+    editor.draft.title = title;
+    editor.changed(true);
+  }
+  assert.equal(disk.writes, 0);
+  await new Promise(resolve => setTimeout(resolve, 560));
+  assert.equal(disk.writes, 1);
+  assert.equal(disk.data.title, "Plan");
+  editor.draft.title = "Work";
+  editor.changed(true);
+  assert.equal(await editor.flush(), true);
+  assert.equal(disk.data.title, "Work");
+  assert.equal(updates.at(-1), "Saved");
+});
+
+test("successive edits during a slow write keep the newest values and unknown keys", async () => {
+  const { editor, disk } = setup({ title: "Desk", customKey: 123 });
+  let release;
+  disk.block = new Promise(resolve => { release = resolve; });
+  editor.draft.title = "First";
+  editor.changed();
+  await new Promise(resolve => setImmediate(resolve));
+  editor.draft.title = "Last";
+  editor.changed(true);
+  editor.draft.priorities.enabled = false;
+  editor.changed();
+  release();
+  await editor.flush();
+  assert.equal(disk.data.title, "Last");
+  assert.equal(disk.data.priorities.enabled, false);
+  assert.equal(disk.data.customKey, 123);
+  assert.equal(disk.writes, 2);
+});
+
+test("a failed save remains available for retry", async () => {
+  const { editor, disk, updates } = setup();
+  disk.fail = true;
+  editor.draft.title = "New";
+  editor.changed();
+  assert.equal(await editor.flush(), false);
+  assert.equal(updates.at(-1), "Couldn’t save");
+  assert.equal(disk.data.title, "Desk");
+  disk.fail = false;
+  assert.equal(await editor.flush(), true);
+  assert.equal(disk.data.title, "New");
+});
+
+test("a temporarily missing settings file is never silently recreated", async () => {
+  const { editor, disk } = setup();
+  disk.data = null;
+  editor.draft.title = "Local";
+  editor.changed();
+  assert.equal(await editor.flush(), false);
+  assert.equal(disk.writes, 0);
+});
+
+test("conflict review accounts for a third edit during review and keeps other fields", async () => {
+  const { editor, disk } = setup();
+  disk.data = { title: "Other", foldersEnabled: false };
+  editor.draft.title = "Mine";
+  editor.draft.captureFolder = "Work";
+  editor.changed();
+  assert.equal(await editor.flush(), false);
+  assert.equal(editor.review.conflicts[0].remote, "Other");
+  assert.equal(disk.writes, 0);
+  disk.data.title = "Third";
+  editor.resolve(["mine"]);
+  assert.equal(await editor.flush(), false);
+  assert.equal(editor.review.conflicts[0].remote, "Third");
+  editor.resolve(["incoming"]);
+  assert.equal(await editor.flush(), true);
+  assert.equal(disk.data.title, "Third");
+  assert.equal(disk.data.captureFolder, "Work");
+  assert.equal(disk.data.foldersEnabled, false);
+});
+
+test("moving shortcuts keeps the remote label, icon, preview and local color with their note", async () => {
+  const { editor, disk } = setup({ shortcuts: [
+    { path: "A.md", preview: true, icon: "rocket" }, { path: "B.md" }
+  ] });
+  const list = editor.draft.shortcuts;
+  [list[0], list[1]] = [list[1], list[0]];
+  list[1].color = "red";
+  disk.data.shortcuts[0].label = "External label";
+  editor.changed();
+  await editor.flush();
+  assert.deepEqual(disk.data.shortcuts[1], {
+    path: "A.md", label: "External label", preview: true, icon: "rocket", color: "red"
+  });
+  assert.equal(editor.draft.shortcuts[1].label, "External label");
+});
+
+test("pinning twice changes presentation in place, even when all six slots are used", async () => {
+  const { disk, plugin } = setup({ shortcuts: [{ path: "A.md", label: "Desk", color: "purple" }] });
+  const files = "ABCDEFG".split("").map(name => new File(name + ".md"));
+  plugin.note = path => files.find(file => file.path === path);
+  await Promise.all(files.map(file => plugin.pinNote(file, "preview")));
+  assert.deepEqual(disk.data.shortcuts.map(item => item.path), files.slice(0, 6).map(file => file.path));
+  assert.equal(disk.data.shortcuts[0].preview, true);
+  await plugin.pinNote(files[0], "shortcut");
+  assert.equal(disk.data.shortcuts[0].preview, false);
+  assert.equal(disk.data.shortcuts[0].color, "purple");
+  assert.equal(disk.data.shortcuts[0].label, "Desk");
+  assert.equal(disk.writes, 7);
+});
+
+test("Undo keeps newer pins and refuses duplicates and full lists", () => {
+  const slots = readSettings({ shortcuts: [{ path: "A.md", color: "blue" }] }).shortcuts;
+  const removed = { index: 0, item: slots[0] };
+  slots[0] = readSettings().shortcuts[0];
+  addShortcut(slots, "B.md", false);
+  assert.ok(restoreShortcut(slots, removed));
+  assert.equal(slots[0].color, "blue");
+  assert.equal(slots[1].path, "B.md");
+  assert.equal(restoreShortcut(slots, removed), false);
+  for (const name of ["C", "D", "E", "F"]) addShortcut(slots, name + ".md", false);
+  assert.equal(restoreShortcut(slots, { item: { path: "Extra.md" }, index: 0 }), false);
+  assert.equal(slots.length, 6);
+});

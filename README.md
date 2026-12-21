@@ -30,23 +30,28 @@ For updates, replace only those three files. Keep `data.json` to preserve your s
 
 ## 📌 Pin a note
 
-Keep **To Do** one tap away. Give your project checklist a card you can read at a glance.
+Open a note’s menu and choose **Pin to Quiet Home** for a button or **Pin with preview** for a card. You can also use the command palette. Quick Access holds up to six notes.
 
-In **Home settings → Quick Access**, choose up to six notes. Pick an icon and color for each. In **v0.2.1** and later, turn on **Pin with preview** for any shortcut and select **Save**.
+Tap a card to open the note. To remove it from Home, choose **Unpin from Quiet Home**. The note stays in your vault. Use **Undo** if you change your mind.
 
-Cards show text, checklist items, or an image from your vault. They refresh as you edit. Tap a card to open its note.
+## ⚙️ Make it yours
 
-| Quick Access settings | On your phone |
-| --- | --- |
-| ![Previews on for Launch and off for To Do](screenshots/home-settings.png) | ![Four preview cards in two columns](screenshots/quiet-home-mobile.png) |
+Select the gear on Home. Changes save automatically. Use the back arrow to return or **×** to close.
 
-## Make it yours
+![Home settings with six options and automatic saving](screenshots/home-settings.png)
 
+- **General** — Set the title, startup behavior, and destination folder for new notes.
+- **Quick Access** — Tap a shortcut to edit its label, icon, color, or preview. Use **+ Add shortcut** to choose another note.
 - **Next Actions** — Pick a checklist or heading. Checking off a task updates the original note.
-- **Recent Notes** — Reopen your five most recently edited notes. Enable the **Bases** core plugin for this table.
-- **Folders** — Browse by subfolder, hide folders, or choose custom icons and colors.
+- **Recent Notes** — Show or hide your five most recently edited notes. Enable the **Bases** core plugin for this table.
+- **Folders** — Use the switches to hide folders. Tap a folder to change its icon or color.
+- **Section order** — Drag a handle or tap it to move a section. Shortcuts work the same way.
 
-Use the gear to reorder sections, choose where **+** creates notes, or open Home at startup. The magnifying glass opens **Quick Switcher**. The eye hides Home while you share your screen.
+| Edit a shortcut | On your phone |
+| --- | --- |
+| ![Live preview of a pinned checklist](screenshots/edit-shortcut.png) | ![Four preview cards in two columns](screenshots/quiet-home-mobile.png) |
+
+Use **+** to create a note, the magnifying glass to open **Quick Switcher**, and the eye to hide Home when sharing your screen.
 
 ## 🔒 Lock a note
 

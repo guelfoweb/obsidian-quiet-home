@@ -1,14 +1,12 @@
 const {
   Component, FuzzySuggestModal, MarkdownRenderChild, MarkdownRenderer,
-  MarkdownView, Modal, Notice, Platform, Plugin, Setting, TFile, TFolder,
+  MarkdownView, Menu, Modal, Notice, Platform, Plugin, Scope, Setting, TFile, TFolder, ToggleComponent,
   getFrontMatterInfo, getIcon, getIconIds, setIcon
 } = require("obsidian");
 
 const BLOCK = "quiet-home";
 const DEFAULT_TITLE = "Quiet Home";
-const INITIAL_SHORTCUTS = 1;
 const SHORTCUT_LIMIT = 6;
-let settingsModalCount = 0;
 const calloutTypes = ["todo", "note", "info", "example", "tip"];
 const defaultIcons = { todo: "check-circle-2", note: "pencil", info: "info", example: "list", tip: "flame" };
 const folderTypes = new Map([
@@ -447,6 +445,85 @@ function previewImage(app, file, source) {
   return null;
 }
 
+function renderShortcut(link, shortcut, file) {
+  applyColor(link, shortcut.color);
+  const title = shortcut.label || file.basename;
+  const heading = shortcut.preview ? link.createSpan("portable-home-preview-heading") : link;
+  if (shortcut.icon) {
+    const glyph = heading.createSpan({ cls: "portable-home-shortcut-icon", attr: { "aria-hidden": "true" } });
+    const svg = getIcon(shortcut.icon);
+    if (svg) glyph.appendChild(svg);
+    else glyph.setText(shortcut.icon);
+  }
+  if (!shortcut.preview) {
+    link.appendText(title);
+    return null;
+  }
+  heading.createSpan({ cls: "portable-home-preview-title", text: title });
+  setIcon(heading.createSpan({ cls: "portable-home-preview-pin", attr: { "aria-hidden": "true" } }), "pin");
+  const body = link.createSpan("portable-home-preview-body");
+  return { file, link, title, body };
+}
+
+async function renderPreview(plugin, card, active) {
+  const { file, link, body, title } = card;
+  const { app, unlocked } = plugin;
+  const request = Symbol();
+  card.request = request;
+  const clear = () => {
+    body.empty();
+    card.cover?.remove();
+    card.cover = null;
+  };
+  if (plugin.privacyEnabled) return clear();
+  const isCurrent = () => !plugin.disposed && card.request === request && active();
+  try {
+    const read = !unlocked.isProtected(file) && file.stat.size <= PREVIEW_BYTES;
+    const text = read ? await app.vault.cachedRead(file) : null;
+    if (!isCurrent()) return;
+    clear();
+    if (plugin.privacyEnabled) return;
+    if (unlocked.isProtected(file) || (text !== null && hasEnvelope(text))) {
+      setIcon(body.createSpan({ attr: { "aria-hidden": "true" } }), "lock");
+      body.appendText("Preview hidden");
+      return;
+    }
+    if (text === null) return body.setText("Open note to read");
+    const { lines, coverSource } = previewExcerpt(text, file.basename, title);
+    const image = previewImage(app, file, coverSource);
+    if (image) {
+      const cover = link.createEl("img", {
+        cls: "portable-home-preview-cover", attr: { alt: "", loading: "lazy", decoding: "async" }
+      });
+      card.cover = cover;
+      link.prepend(cover);
+      cover.addEventListener("error", () => cover.remove(), { once: true });
+      cover.src = app.vault.getResourcePath(image);
+    }
+    if (!lines.length && !image) body.setText(text.trim() ? "Open note to read" : "Empty note");
+    for (const line of lines) {
+      const item = body.createSpan("portable-home-preview-line");
+      if (line.done !== null) {
+        item.addClass("is-task");
+        if (line.done) item.addClass("is-done");
+        const icon = item.createSpan({ attr: { role: "img", "aria-label": line.done ? "Completed" : "To do" } });
+        setIcon(icon, line.done ? "square-check" : "square");
+      }
+      item.createSpan({ text: line.text });
+    }
+  } catch {
+    if (!isCurrent()) return;
+    clear();
+    body.setText("Preview unavailable");
+  }
+}
+
+
+function folderType(folder) {
+  return folderTypes.get(folder?.name.toLowerCase())
+    ?? calloutTypes[(folder?.name.codePointAt(0) ?? 0) % calloutTypes.length];
+}
+
 class HomeBlock extends MarkdownRenderChild {
   constructor(plugin, element, source) {
     super(element);
@@ -676,81 +753,19 @@ class HomeBlock extends MarkdownRenderChild {
       const file = this.plugin.note(shortcut.path);
       if (!file || file.path === this.source) continue;
       const link = this.noteLink(shortcut.preview ? grid : row, file, "portable-home-shortcut");
-      applyColor(link, shortcut.color);
-      const title = shortcut.label || file.basename;
-      const heading = shortcut.preview ? link.createSpan("portable-home-preview-heading") : link;
-      if (shortcut.icon) {
-        const glyph = heading.createSpan({ cls: "portable-home-shortcut-icon", attr: { "aria-hidden": "true" } });
-        const svg = getIcon(shortcut.icon);
-        if (svg) glyph.appendChild(svg);
-        else glyph.setText(shortcut.icon);
+      const card = renderShortcut(link, shortcut, file);
+      if (card) {
+        this.previews.push(card);
+        void this.refreshPreview(card);
       }
-      if (!shortcut.preview) {
-        link.appendText(title);
-        continue;
-      }
-      heading.createSpan({ cls: "portable-home-preview-title", text: title });
-      setIcon(heading.createSpan({ cls: "portable-home-preview-pin", attr: { "aria-hidden": "true" } }), "pin");
-      const body = link.createSpan("portable-home-preview-body");
-      const card = { file, link, title, body };
-      this.previews.push(card);
-      void this.refreshPreview(card);
     }
     if (!row.childElementCount) row.remove();
     if (this.previews.length > 4) grid.addClass("is-multirow");
     if (!grid.childElementCount) grid.remove();
   }
 
-  async refreshPreview(card) {
-    const { file, link, body, title } = card;
-    const { app, unlocked } = this.plugin;
-    const request = Symbol();
-    card.request = request;
-    const clear = () => {
-      body.empty();
-      card.cover?.remove();
-      card.cover = null;
-    };
-    if (this.plugin.privacyEnabled) return clear();
-    const isCurrent = () => !this.plugin.disposed && card.request === request && this.previews.includes(card);
-    try {
-      const read = !unlocked.isProtected(file) && file.stat.size <= PREVIEW_BYTES;
-      const text = read ? await app.vault.cachedRead(file) : null;
-      if (!isCurrent()) return;
-      clear();
-      if (unlocked.isProtected(file) || (text !== null && hasEnvelope(text))) {
-        setIcon(body.createSpan({ attr: { "aria-hidden": "true" } }), "lock");
-        body.appendText("Preview hidden");
-        return;
-      }
-      if (text === null) return body.setText("Open note to read");
-      const { lines, coverSource } = previewExcerpt(text, file.basename, title);
-      const image = previewImage(app, file, coverSource);
-      if (image) {
-        const cover = link.createEl("img", {
-          cls: "portable-home-preview-cover", attr: { alt: "", loading: "lazy", decoding: "async" }
-        });
-        card.cover = cover;
-        link.prepend(cover);
-        cover.addEventListener("error", () => cover.remove(), { once: true });
-        cover.src = app.vault.getResourcePath(image);
-      }
-      if (!lines.length && !image) body.setText(text.trim() ? "Open note to read" : "Empty note");
-      for (const line of lines) {
-        const item = body.createSpan("portable-home-preview-line");
-        if (line.done !== null) {
-          item.addClass("is-task");
-          if (line.done) item.addClass("is-done");
-          const icon = item.createSpan({ attr: { role: "img", "aria-label": line.done ? "Completed" : "To do" } });
-          setIcon(icon, line.done ? "square-check" : "square");
-        }
-        item.createSpan({ text: line.text });
-      }
-    } catch {
-      if (!isCurrent()) return;
-      clear();
-      body.setText("Preview unavailable");
-    }
+  refreshPreview(card) {
+    return renderPreview(this.plugin, card, () => this.previews.includes(card));
   }
 
   configureTasks(container, component, file, heading) {
@@ -846,8 +861,7 @@ class HomeBlock extends MarkdownRenderChild {
 
   createFolderView(folder) {
     const path = folder?.path ?? "";
-    const type = folderTypes.get(folder?.name.toLowerCase())
-      ?? calloutTypes[(folder?.name.codePointAt(0) ?? 0) % calloutTypes.length];
+    const type = folderType(folder);
     const { folderIcons, folderColors } = this.plugin.settings;
     const element = this.folders.createDiv("portable-home-folder");
     const box = element.createEl("details", {
@@ -1237,23 +1251,174 @@ class ColorPicker extends FuzzySuggestModal {
   onChooseItem(color) { this.onPick(color); }
 }
 
-function settingsSection(container, id, label, icon, open) {
-  const row = container.createDiv("portable-home-settings-row");
-  const panel = row.createEl("details", {
-    cls: "portable-home-settings-section", attr: { "data-section": id, name: container.dataset.accordionGroup }
+const emptyShortcut = () => ({ path: "", label: "", icon: "", color: "", preview: false });
+
+function addShortcut(shortcuts, path, preview) {
+  const existing = shortcuts.find(item => item.path === path);
+  if (existing) {
+    existing.preview = preview;
+    return existing;
+  }
+  const slot = shortcuts.find(item => !item.path);
+  if (!slot) return null;
+  Object.assign(slot, emptyShortcut(), { path, preview });
+  return slot;
+}
+
+function restoreShortcut(shortcuts, { item, index }) {
+  if (shortcuts.some(s => s.path === item.path) || shortcuts.every(s => s.path)) return false;
+  const empty = shortcuts[index].path ? shortcuts.findIndex(s => !s.path) : index;
+  shortcuts.splice(empty, 1);
+  shortcuts.splice(index, 0, item);
+  return true;
+}
+
+// Keep the user's editing baseline separate from the plugin's live settings.
+// A disk write may finish while another edit is already on screen.
+class SettingsEditor {
+  constructor(plugin, update) {
+    this.plugin = plugin;
+    this.update = update;
+    this.base = readSettings(plugin.settings);
+    this.draft = readSettings(this.base);
+  }
+
+  changed(text = false) {
+    clearTimeout(this.timer);
+    this.dirty = true;
+    this.update("Saving…");
+    if (text) this.timer = setTimeout(() => void this.flush(), 500);
+    else void this.flush();
+  }
+
+  flush() {
+    clearTimeout(this.timer);
+    if (this.review) return Promise.resolve(false);
+    if (!this.dirty) return this.pending || Promise.resolve(true);
+    this.requested = true;
+    if (!this.pending) {
+      this.pending = Promise.resolve().then(async () => {
+        try {
+          return await this.drain();
+        } finally {
+          this.pending = null;
+        }
+      });
+    }
+    return this.pending;
+  }
+
+  async drain() {
+    while (this.requested) {
+      this.requested = false;
+      this.dirty = false;
+      const snapshot = readSettings(this.draft);
+      if (sameValue(this.base, snapshot)) {
+        this.update("Saved");
+        continue;
+      }
+      let review;
+      const saved = await this.plugin.saveDraft(this.base, snapshot, result => { review = result; });
+      const edited = !sameValue(snapshot, readSettings(this.draft));
+      if (review) {
+        if (edited) {
+          this.requested = true;
+          continue;
+        }
+        this.review = review;
+        this.update("Review changes");
+        return false;
+      }
+      if (!saved) {
+        this.dirty = true;
+        this.update("Couldn’t save");
+        return false;
+      }
+      this.base = snapshot;
+      if (edited) continue;
+      // Only refresh the form when a concurrent edit was merged into it.
+      const merged = !sameValue(snapshot, this.plugin.settings);
+      if (merged) {
+        this.base = readSettings(this.plugin.settings);
+        this.draft = readSettings(this.base);
+      }
+      this.update("Saved", merged);
+    }
+    return true;
+  }
+
+  resolve(choices) {
+    const { base, mine, incoming } = this.review;
+    this.review = null;
+    this.base = incoming;
+    this.draft = mergeSettings(base, mine, incoming, choices).settings;
+    this.changed();
+  }
+}
+
+function glyph(container, icon, cls = "qh-icon") {
+  const el = container.createSpan({ cls, attr: { "aria-hidden": "true" } });
+  if (getIcon(icon)) setIcon(el, icon);
+  else el.setText(icon);
+  return el;
+}
+
+function actionButton(container, label, icon, action) {
+  const button = container.createEl("button", {
+    cls: "clickable-icon", attr: { type: "button", "aria-label": label, title: label }
   });
-  panel.open = open;
-  const summary = panel.createEl("summary", { cls: "portable-home-section-title" });
-  const glyph = summary.createSpan({
-    cls: "portable-home-section-icon", attr: { "aria-hidden": "true" }
+  setIcon(button, icon);
+  button.addEventListener("click", action);
+  return button;
+}
+
+// Only the handle captures a drag. The rest of the row still scrolls on touch.
+function reorderHandle(row, label, index, length, move) {
+  if (length < 2) return;
+  const handle = actionButton(row, "Reorder " + label, "grip-vertical", () => {
+    if (dragged) return;
+    const menu = new Menu();
+    if (index > 0) menu.addItem(i => i.setTitle("Move up").setIcon("arrow-up").onClick(() => move(index - 1)));
+    if (index < length - 1) menu.addItem(i => i.setTitle("Move down").setIcon("arrow-down").onClick(() => move(index + 1)));
+    const bounds = handle.getBoundingClientRect();
+    menu.showAtPosition({ x: bounds.left, y: bounds.bottom });
   });
-  setIcon(glyph, icon);
-  summary.createSpan({ text: label, cls: "portable-home-settings-label" });
-  const chevron = summary.createSpan({
-    cls: "portable-home-section-chevron", attr: { "aria-hidden": "true" }
+  handle.addClass("qh-handle");
+  handle.addEventListener("keydown", event => {
+    const offset = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+    if (!offset) return;
+    event.preventDefault();
+    if (index + offset >= 0 && index + offset < length) move(index + offset);
   });
-  setIcon(chevron, "chevron-right");
-  return panel;
+  let rows, target, start, dragged;
+  handle.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    rows = Array.from(row.parentElement.children);
+    target = index;
+    start = event.clientY;
+    dragged = false;
+    handle.setPointerCapture(event.pointerId);
+  });
+  handle.addEventListener("pointermove", event => {
+    if (!rows || !handle.hasPointerCapture(event.pointerId)) return;
+    if (!dragged && Math.abs(event.clientY - start) < 5) return;
+    dragged = true;
+    row.addClass("qh-dragging");
+    target = rows.findIndex(el => event.clientY < el.getBoundingClientRect().bottom);
+    if (target < 0) target = rows.length - 1;
+    rows.forEach((el, i) => {
+      el.toggleClass("qh-drop-before", i === target && target < index);
+      el.toggleClass("qh-drop-after", i === target && target > index);
+    });
+  });
+  handle.addEventListener("pointerup", () => {
+    if (rows && dragged && target !== index) move(target);
+  });
+  handle.addEventListener("lostpointercapture", () => {
+    rows?.forEach(el => el.removeClass("qh-dragging", "qh-drop-before", "qh-drop-after"));
+    rows = null;
+    setTimeout(() => { dragged = false; }, 0);
+  });
 }
 
 class HomeSettings extends Modal {
@@ -1261,369 +1426,404 @@ class HomeSettings extends Modal {
     super(plugin.app);
     this.plugin = plugin;
     this.source = source;
-    this.originalSettings = plugin.settings;
-    this.draft = readSettings(this.originalSettings);
-    this.updateShortcutCount();
+    this.stack = [{ id: "home" }];
+    this.scope = new Scope(this.scope);
+    this.scope.register([], "Escape", () => { this.back(); return false; });
+    this.editor = new SettingsEditor(plugin, (status, merged) => {
+      this.status = status;
+      if (merged) {
+        if (this.page.id === "shortcut") this.stack.pop();
+        this.draw();
+      } else if (this.editor.review) this.draw();
+      else this.showStatus();
+    });
   }
 
-  updateShortcutCount() {
-    const lastUsed = this.draft.shortcuts.reduce((last, shortcut, index) => shortcut.path ? index + 1 : last, 0);
-    this.visibleShortcuts = Math.max(INITIAL_SHORTCUTS, lastUsed);
-  }
+  get draft() { return this.editor.draft; }
+  get page() { return this.stack.at(-1); }
 
   onOpen() {
-    this.setTitle("Home settings");
     this.modalEl.addClass("portable-home-settings");
-    this.contentEl.dataset.accordionGroup = `portable-home-settings-${++settingsModalCount}`;
+    this.onHide = () => {
+      if (this.contentEl.doc.hidden) void this.editor.flush();
+    };
+    this.contentEl.doc.addEventListener("visibilitychange", this.onHide);
     this.draw();
   }
 
-  draw() {
-    const scrollTop = this.contentEl.scrollTop;
-    const open = this.contentEl.querySelector(".portable-home-settings-section[open]")?.dataset.section;
+  onHistoryBack() { this.back(); }
+
+  back() {
+    if (this.editor.review) return;
+    if (this.stack.length === 1) return this.close();
+    void this.editor.flush();
+    this.stack.pop();
+    this.draw();
+  }
+
+  openPage(id, key) {
+    this.page.scroll = this.contentEl.scrollTop;
+    this.stack.push({ id, key });
+    this.draw();
+  }
+
+  close() {
+    if (this.plugin.disposed) return super.close();
+    if (this.closing || this.editor.review) return;
+    this.closing = true;
+    void this.editor.flush().then(saved => {
+      this.closing = false;
+      if (!saved || this.closed) return;
+      if (this.editor.dirty) this.close();
+      else super.close();
+    });
+  }
+
+  onClose() {
+    this.closed = true;
+    this.contentEl.doc.removeEventListener("visibilitychange", this.onHide);
+    clearTimeout(this.editor.timer);
+    this.preview = null;
+    if (this.plugin.settingsModal === this) this.plugin.settingsModal = null;
     this.contentEl.empty();
-    this.contentEl.createDiv({
-      cls: "portable-home-settings-version",
-      text: `${this.plugin.manifest.name} · v${this.plugin.manifest.version}`
-    });
-    new Setting(this.contentEl).setName("Home title").addText(input => {
-      input.inputEl.setAttribute("aria-label", "Home title");
-      input.setPlaceholder(DEFAULT_TITLE).setValue(this.draft.title)
-        .onChange(title => { this.draft.title = title; });
-    });
-    new Setting(this.contentEl).setName("Open on startup")
-      .setDesc("Open Quiet Home when Obsidian starts.")
-      .addToggle(toggle => toggle
-        .setTooltip("Open Quiet Home on startup")
-        .setValue(this.draft.openOnStartup)
-        .onChange(enabled => {
-          this.draft.openOnStartup = enabled;
-          if (enabled && [...this.plugin.blocks].some(block => block.source === this.source)) {
-            this.draft.startupPath = this.source;
-          }
-        }));
-    new Setting(this.contentEl).setName("New note folder")
-      .setDesc(this.draft.captureFolder || "Vault root")
-      .addExtraButton(button => {
-        button.setIcon("folder-open").setTooltip("Choose the new note folder").onClick(() => {
-          new CaptureFolderPicker(this.app, path => {
-            this.draft.captureFolder = path;
-            this.draw();
-          }).open();
-        });
-        button.extraSettingsEl.setAttribute("aria-label", "Choose the new note folder");
+  }
+
+  showStatus() {
+    if (!this.feedback || this.closed) return;
+    this.feedback.empty();
+    if (this.status === "Couldn’t save") {
+      this.feedback.createSpan({ text: this.status, cls: "qh-error" });
+      this.feedback.createEl("button", { text: "Retry" }).onclick = () => this.editor.changed();
+      this.feedback.createEl("button", { text: "Discard edits" }).onclick = () => super.close();
+      return;
+    }
+    if (this.removed && this.page.id === "quick-access" && !this.editor.review) {
+      this.feedback.createSpan({ text: "Shortcut removed" });
+      this.feedback.createEl("button", { text: "Undo" }).onclick = () => {
+        if (!restoreShortcut(this.draft.shortcuts, this.removed)) {
+          new Notice("Quick Access changed. Check the list before adding this shortcut again.");
+          return;
+        }
+        this.removed = null;
+        this.change();
+      };
+    } else if (this.status === "Saved") {
+      glyph(this.feedback, "check");
+      this.feedback.createSpan({ text: "Saved" });
+    } else this.feedback.setText(this.status || "Changes save automatically");
+  }
+
+  draw() {
+    const { id, key } = this.page;
+    const titles = { home: "Home settings", general: "General", order: "Section order",
+      shortcut: "Edit shortcut", folder: key };
+    this.preview = null;
+    this.contentEl.empty();
+    this.titleEl.empty();
+    if (id !== "home" && !this.editor.review) {
+      actionButton(this.titleEl, "Back", "arrow-left", () => this.back());
+    }
+    this.titleEl.createSpan({ text: this.editor.review ? "Review changes" : titles[id] || homeSections.get(id).label });
+    const panel = this.contentEl.createDiv("qh-screen");
+    if (this.editor.review) this.drawReview(panel);
+    else switch (id) {
+      case "home": this.drawHome(panel); break;
+      case "general": this.drawGeneral(panel); break;
+      case "quick-access": this.drawShortcuts(panel); break;
+      case "shortcut": this.drawShortcut(panel, key); break;
+      case "next-actions": this.drawActions(panel); break;
+      case "recent-notes":
+        this.toggle(panel, "Show on Home", this.draft, "recentNotesEnabled");
+        panel.createEl("p", { cls: "qh-help", text: "Shows the five most recently edited notes. Requires the Bases core plugin." });
+        break;
+      case "folders": this.drawFolders(panel); break;
+      case "folder": this.drawFolder(panel, key); break;
+      case "order": this.drawOrder(panel); break;
+    }
+    if (this.editor.review) {
+      this.feedback = null;
+      this.contentEl.scrollTop = 0;
+      return;
+    }
+    const footer = this.contentEl.createDiv("qh-footer");
+    if (id === "home") footer.createSpan({ text: "By " + this.plugin.manifest.author });
+    this.feedback = footer.createDiv({ cls: "qh-status", attr: { role: "status", "aria-live": "polite" } });
+    this.showStatus();
+    this.contentEl.scrollTop = this.page.scroll || 0;
+  }
+
+  change() {
+    this.page.scroll = this.contentEl.scrollTop;
+    this.editor.changed();
+    this.draw();
+  }
+
+  row(container, icon, title, detail, action, color) {
+    const button = container.createEl("button", { cls: "qh-row", attr: { type: "button" } });
+    applyColor(glyph(button, icon), color);
+    button.createSpan({ cls: "qh-name", text: title });
+    if (detail) button.createSpan({ cls: "qh-detail", text: detail });
+    glyph(button, "chevron-right", "qh-chevron");
+    button.addEventListener("click", action);
+    return button;
+  }
+
+  toggle(panel, label, target, key, after) {
+    new Setting(panel).setName(label).addToggle(toggle => toggle
+      .setTooltip(label).setValue(target[key]).onChange(enabled => {
+        target[key] = enabled;
+        after?.(enabled);
+        this.editor.changed();
+      }));
+  }
+
+  text(panel, label, target, key, placeholder, after) {
+    new Setting(panel).setClass("qh-text").setName(label).addText(input => {
+      input.inputEl.setAttribute("aria-label", label);
+      input.setPlaceholder(placeholder).setValue(target[key]).onChange(value => {
+        target[key] = value;
+        after?.();
+        this.editor.changed(true);
       });
-    this.draft.sectionOrder.forEach((id, index) => {
-      const { label, icon } = homeSections.get(id);
-      const panel = settingsSection(this.contentEl, id, label, icon, open === id);
-      this.addSectionMoveButtons(panel.parentElement, index, label);
-      switch (id) {
-        case "quick-access":
-          this.drawShortcuts(panel);
-          break;
-        case "next-actions":
-          this.drawPriorities(panel);
-          break;
-        case "recent-notes":
-          new Setting(panel).setName("Show on Home").addToggle(toggle => toggle
-            .setTooltip("Show Recent Notes on Home")
-            .setValue(this.draft.recentNotesEnabled)
-            .onChange(enabled => { this.draft.recentNotesEnabled = enabled; }));
-          break;
-        case "folders":
-          this.drawFolders(this.visibleOptions(panel, "Folders", "foldersEnabled"));
-          break;
+      input.inputEl.addEventListener("blur", () => void this.editor.flush());
+    });
+  }
+
+  drawHome(panel) {
+    const { name, version } = this.plugin.manifest;
+    panel.createDiv({ cls: "qh-version", text: name + " · v" + version });
+    this.row(panel, "settings", "General", "", () => this.openPage("general"));
+    const folders = this.plugin.mainFolders().filter(folder => !this.draft.excludedFolders.includes(folder.path));
+    const count = this.draft.shortcuts.filter(item => item.path).length;
+    const descriptions = {
+      "quick-access": this.draft.quickAccessEnabled ? count + (count === 1 ? " shortcut" : " shortcuts") : "Off",
+      "next-actions": this.draft.priorities.enabled ? (this.draft.priorities.path ? "On" : "Choose checklist") : "Off",
+      "recent-notes": this.draft.recentNotesEnabled ? "On" : "Off",
+      folders: this.draft.foldersEnabled ? folders.length + " visible" : "Off"
+    };
+    for (const id of this.draft.sectionOrder) {
+      const { icon, label } = homeSections.get(id);
+      this.row(panel, icon, label, descriptions[id], () => this.openPage(id));
+    }
+    this.row(panel, "arrow-up-down", "Section order", "", () => this.openPage("order"));
+  }
+
+  drawGeneral(panel) {
+    this.text(panel, "Home title", this.draft, "title", DEFAULT_TITLE);
+    this.toggle(panel, "Open on startup", this.draft, "openOnStartup", enabled => {
+      if (enabled && [...this.plugin.blocks].some(block => block.source === this.source)) {
+        this.draft.startupPath = this.source;
       }
     });
-    const footer = this.contentEl.createDiv("portable-home-settings-footer");
-    footer.createSpan({
-      cls: "portable-home-settings-credit",
-      text: `By ${this.plugin.manifest.author}`
+    this.row(panel, "folder-open", "New note folder", this.draft.captureFolder || "Vault root", () => {
+      new CaptureFolderPicker(this.app, path => {
+        this.draft.captureFolder = path;
+        this.change();
+      }).open();
     });
-    const actions = footer.createDiv("portable-home-footer-actions");
-    const cancel = actions.createEl("button", { text: "Cancel", attr: { type: "button" } });
-    cancel.addEventListener("click", () => this.close());
-    const save = actions.createEl("button", { text: "Save", cls: "mod-cta", attr: { type: "button" } });
-    save.addEventListener("click", () => this.save(save));
-    this.contentEl.scrollTop = scrollTop;
   }
 
-  async save(button) {
-    button.disabled = true;
-    try {
-      const saved = await this.plugin.saveDraft(this.originalSettings, this.draft, review => {
-        if (this.modalEl.isConnected) this.reviewChanges(review);
+  reorder(row, label, index, entries, changed) {
+    reorderHandle(row, label, index, entries.length, destination => {
+      entries.splice(destination, 0, entries.splice(index, 1)[0]);
+      changed?.();
+      this.change();
+      const handle = this.contentEl.querySelectorAll(".qh-handle")[destination];
+      handle?.focus({ preventScroll: true });
+    });
+  }
+
+  drawOrder(panel) {
+    panel.createDiv({ cls: "qh-help", text: "Drag the handles or tap one to move a section." });
+    const list = panel.createDiv("qh-list");
+    const order = this.draft.sectionOrder;
+    order.forEach((id, index) => {
+      const { icon, label } = homeSections.get(id);
+      const row = list.createDiv("qh-item");
+      this.reorder(row, label, index, order);
+      glyph(row, icon);
+      row.createSpan({ text: label, cls: "qh-name" });
+    });
+  }
+
+  chooseShortcut(index) {
+    const picker = new NotePicker(this.plugin, this.source, file => {
+      if (this.draft.shortcuts.some((item, i) => i !== index && item.path === file.path)) {
+        new Notice("This note is already in Quick Access.");
+        return;
+      }
+      this.removed = null;
+      if (index === undefined) {
+        const added = addShortcut(this.draft.shortcuts, file.path, false);
+        if (!added) return;
+        this.editor.changed();
+        this.openPage("shortcut", this.draft.shortcuts.indexOf(added));
+      } else {
+        const shortcut = this.draft.shortcuts[index];
+        if (shortcut.path === file.path) return;
+        shortcut.path = file.path;
+        shortcut.preview = false;
+        this.change();
+      }
+    });
+    picker.notes = picker.notes.filter(file =>
+      !this.draft.shortcuts.some((item, i) => i !== index && item.path === file.path));
+    picker.open();
+  }
+
+  drawShortcuts(panel) {
+    this.toggle(panel, "Show on Home", this.draft, "quickAccessEnabled");
+    const list = panel.createDiv("qh-list");
+    const slots = this.draft.shortcuts;
+    const entries = slots.filter(item => item.path);
+    entries.forEach((entry, index) => {
+      const row = list.createDiv("qh-item");
+      const file = this.plugin.note(entry.path);
+      const title = entry.label || file?.basename || entry.path;
+      const slot = slots.indexOf(entry);
+      this.reorder(row, title, index, entries, () => {
+        let next = 0;
+        this.draft.shortcuts = slots.map(item => item.path ? entries[next++] : item);
       });
-      if (saved) this.close();
-    } finally {
-      button.disabled = false;
+      this.row(row, entry.icon || "file-text", title, !file ? "Missing" : entry.preview ? "Preview" : "",
+        () => this.openPage("shortcut", slot), entry.color);
+    });
+    const actions = panel.createDiv("qh-add");
+    if (entries.length < SHORTCUT_LIMIT) {
+      actions.createEl("button", { text: "+ Add shortcut" }).onclick = () => this.chooseShortcut();
     }
+    actions.createSpan({ text: entries.length + " of " + SHORTCUT_LIMIT + " shortcuts" });
   }
 
-  reviewChanges({ base, mine, incoming, conflicts }) {
-    this.contentEl.empty();
-    this.contentEl.createEl("p", {
-      text: "These settings changed in both copies. Choose a version for each. All other edits will be kept."
+  appearance(panel, icon, color, setIconValue, setColor, shortcut = false) {
+    const iconRow = panel.createDiv("qh-item");
+    this.row(iconRow, icon || "shapes", "Icon", icon ? icon.replace(/^lucide-/, "") : "Automatic", () => {
+      new IconPicker(this.app, value => { setIconValue(value); this.change(); }, shortcut).open();
     });
+    if (icon) actionButton(iconRow, "Reset icon", "rotate-ccw", () => { setIconValue(""); this.change(); });
+    this.row(panel, "palette", "Color", colors.get(color), () => {
+      new ColorPicker(this.app, value => { setColor(value); this.change(); }).open();
+    }, color);
+  }
+
+  drawShortcut(panel, index) {
+    const entry = this.draft.shortcuts[index];
+    const file = this.plugin.note(entry.path);
+    this.row(panel, "file-text", "Note", entry.path, () => this.chooseShortcut(index));
+    this.text(panel, "Label", entry, "label", file?.basename || "Note title", () => preview());
+    this.appearance(panel, entry.icon, entry.color, icon => { entry.icon = icon; },
+      color => { entry.color = color; }, true);
+    this.toggle(panel, "Pin with preview", entry, "preview", () => preview());
+    const sample = panel.createDiv("qh-sample portable-home");
+    const preview = () => {
+      sample.empty();
+      this.preview = null;
+      if (!file || this.plugin.privacyEnabled) return;
+      sample.createDiv({ cls: "qh-help", text: "Preview" });
+      const parent = sample.createDiv(entry.preview ? "portable-home-previews" : "portable-home-shortcuts");
+      const link = parent.createEl("a", { cls: "portable-home-shortcut" });
+      const card = renderShortcut(link, { ...entry, label: entry.label.trim() }, file);
+      this.preview = card;
+      if (card) void renderPreview(this.plugin, card, () => this.preview === card);
+    };
+    preview();
+    panel.createEl("button", { cls: "qh-remove", text: "Remove shortcut" }).onclick = () => {
+      this.removed = { item: entry, index };
+      this.draft.shortcuts[index] = emptyShortcut();
+      this.editor.changed();
+      this.back();
+    };
+  }
+
+  drawActions(panel) {
+    const target = this.draft.priorities;
+    this.toggle(panel, "Show on Home", target, "enabled");
+    const row = panel.createDiv("qh-item");
+    const choose = path => {
+      if (target.path !== path) target.heading = "";
+      target.path = path;
+      this.change();
+    };
+    this.row(row, "list-checks", "Checklist", target.path || "Choose a note", () => {
+      new NotePicker(this.plugin, this.source, file => choose(file.path)).open();
+    });
+    if (target.path) actionButton(row, "Clear checklist", "unlink", () => choose(""));
+    const file = this.plugin.note(target.path);
+    if (!file) return;
+    const headings = [...new Set((this.app.metadataCache.getFileCache(file)?.headings ?? []).map(h => h.heading).filter(Boolean))];
+    new Setting(panel).setName("Heading").addDropdown(menu => {
+      menu.addOption("", "Whole note");
+      if (target.heading && !headings.includes(target.heading)) menu.addOption(target.heading, target.heading + " (missing)");
+      for (const heading of headings) menu.addOption(heading, heading);
+      menu.selectEl.setAttribute("aria-label", "Checklist heading");
+      menu.setValue(target.heading).onChange(heading => {
+        target.heading = heading;
+        this.editor.changed();
+      });
+    });
+  }
+
+  drawFolders(panel) {
+    this.toggle(panel, "Show on Home", this.draft, "foldersEnabled");
+    const folders = this.plugin.mainFolders();
+    const list = panel.createDiv("qh-list");
+    for (const folder of folders) {
+      const path = folder.path;
+      const icon = this.draft.folderIcons.find(entry => entry.path === path)?.icon;
+      const color = this.draft.folderColors.find(entry => entry.path === path)?.color;
+      const row = list.createDiv("qh-item");
+      this.row(row, icon || defaultIcons[folderType(folder)], folder.name, "", () => this.openPage("folder", path), color);
+      const label = "Show " + folder.name + " on Home";
+      const toggle = new ToggleComponent(row);
+      toggle.toggleEl.setAttribute("aria-label", label);
+      toggle.setTooltip(label).setValue(!this.draft.excludedFolders.includes(path)).onChange(show => {
+        this.draft.excludedFolders = this.draft.excludedFolders.filter(p => p !== path);
+        if (!show) this.draft.excludedFolders.push(path);
+        this.editor.changed();
+      });
+    }
+    if (!folders.length) panel.createEl("p", { cls: "qh-help", text: "Create a top-level folder to configure it here." });
+  }
+
+  drawFolder(panel, path) {
+    const icon = this.draft.folderIcons.find(item => item.path === path)?.icon;
+    const color = this.draft.folderColors.find(item => item.path === path)?.color || "";
+    const set = (key, field, value) => {
+      this.draft[key] = this.draft[key].filter(item => item.path !== path);
+      if (value) this.draft[key].push({ path, [field]: value });
+    };
+    this.appearance(panel, icon, color, value => set("folderIcons", "icon", value),
+      value => set("folderColors", "color", value));
+  }
+
+  drawReview(panel) {
+    const { conflicts } = this.editor.review;
+    panel.createEl("p", { text: "These settings also changed elsewhere. Choose which values to keep. Your other edits will be preserved." });
     const choices = conflicts.map(() => "");
-    const rows = this.contentEl.createDiv("portable-home-review");
-    const actions = this.contentEl.createDiv("portable-home-footer-actions");
-    const back = actions.createEl("button", { text: "Back" });
-    const save = actions.createEl("button", { text: "Save", cls: "mod-cta" });
-    save.disabled = true;
     conflicts.forEach(({ label, local, remote }, index) => {
-      const setting = new Setting(rows).setName(label);
+      const setting = new Setting(panel).setName(label);
       setting.descEl.createDiv({ text: "Mine · " + describeChange(local) });
       setting.descEl.createDiv({ text: "Incoming · " + describeChange(remote) });
       setting.addDropdown(menu => {
         menu.addOptions({ "": "Choose…", mine: "Mine", incoming: "Incoming" }).onChange(choice => {
           choices[index] = choice;
-          save.disabled = choices.includes("");
+          apply.disabled = choices.includes("");
         });
       });
     });
-    back.addEventListener("click", () => this.draw());
-    save.addEventListener("click", () => {
-      this.originalSettings = incoming;
-      this.draft = mergeSettings(base, mine, incoming, choices).settings;
-      this.updateShortcutCount();
+    const actions = panel.createDiv("qh-add");
+    actions.createEl("button", { text: "Discard my edits" }).onclick = () => super.close();
+    const apply = actions.createEl("button", { cls: "mod-cta", text: "Apply choices" });
+    apply.disabled = true;
+    apply.onclick = () => {
+      this.stack.length = 1;
+      this.removed = null;
+      this.editor.resolve(choices);
       this.draw();
-      // Recheck the file in case a third edit arrived during review.
-      void this.save(this.contentEl.querySelector(".portable-home-footer-actions .mod-cta"));
-    });
-    this.contentEl.scrollTop = 0;
-  }
-
-  addSectionMoveButtons(row, index, label) {
-    const order = this.draft.sectionOrder;
-    const controls = row.createDiv("portable-home-section-order");
-    for (const [direction, offset] of [["up", -1], ["down", 1]]) {
-      const destination = index + offset;
-      const tooltip = `Move ${label} ${direction}`;
-      const button = controls.createEl("button", {
-        cls: "clickable-icon", attr: {
-          type: "button", "data-section-move": direction, "aria-label": tooltip, title: tooltip
-        }
-      });
-      setIcon(button, `arrow-${direction}`);
-      button.disabled = destination < 0 || destination >= order.length;
-      button.addEventListener("click", () => {
-        [order[index], order[destination]] = [order[destination], order[index]];
-        this.draw();
-        const movedRow = this.contentEl.querySelectorAll(".portable-home-settings-row")[destination];
-        const sameDirection = movedRow?.querySelector(`[data-section-move="${direction}"]:enabled`);
-        (sameDirection ?? movedRow?.querySelector("[data-section-move]:enabled"))?.focus();
-      });
-    }
-  }
-
-  drawShortcuts(quickAccess) {
-    const shortcuts = this.visibleOptions(quickAccess, "Quick Access", "quickAccessEnabled");
-    const entries = this.draft.shortcuts.slice(0, this.visibleShortcuts);
-    const order = entries.flatMap((entry, index) =>
-      this.plugin.note(entry.path) && entry.path !== this.source ? [index] : []);
-    entries.forEach((shortcut, index) => {
-      const title = `Shortcut ${index + 1}`;
-      const card = shortcuts.createDiv({
-        cls: "portable-home-shortcut-card", attr: { role: "group", "aria-label": title }
-      });
-      const note = this.noteSetting(card, title, shortcut);
-      const position = order.indexOf(index);
-      if (position !== -1 && order.length > 1) {
-        this.addMoveButton(note, index, order[position - 1], "up");
-        this.addMoveButton(note, index, order[position + 1], "down");
-      }
-      const options = new Setting(card).setName("Appearance");
-      this.addIconButton(options, title, shortcut.icon, icon => { shortcut.icon = icon; }, true);
-      if (shortcut.icon) options.addExtraButton(button => button.setIcon("x")
-        .setTooltip(`Remove icon from ${title}`).onClick(() => {
-          shortcut.icon = "";
-          this.draw();
-        }));
-      this.addColorButton(options, title, shortcut.color, color => { shortcut.color = color; });
-      options.addText(input => input.setPlaceholder("Default: note title").setValue(shortcut.label)
-        .onChange(value => { shortcut.label = value; }));
-      if (shortcut.path) {
-        new Setting(card).setName("Pin with preview").addToggle(toggle => toggle
-          .setTooltip(`Show a preview card for ${shortcut.label || shortcut.path}`)
-          .setValue(shortcut.preview)
-          .onChange(enabled => { shortcut.preview = enabled; }));
-      }
-    });
-    if (this.visibleShortcuts < SHORTCUT_LIMIT) {
-      new Setting(shortcuts).setClass("portable-home-add-shortcut")
-        .addButton(button => button.setButtonText("+ Add shortcut").onClick(() => {
-          const next = this.draft.shortcuts[this.visibleShortcuts];
-          this.visibleShortcuts += 1;
-          this.draw();
-          this.chooseNote(next);
-        }));
-    }
-  }
-
-  addMoveButton(setting, index, destination, direction) {
-    const label = `Move Shortcut ${index + 1} ${direction}`;
-    setting.addExtraButton(button => {
-      button.extraSettingsEl.dataset.shortcutMove = direction;
-      button.extraSettingsEl.setAttribute("aria-label", label);
-      button.setIcon(`arrow-${direction}`).setTooltip(label)
-        .setDisabled(destination === undefined)
-        .onClick(() => {
-          const shortcuts = this.draft.shortcuts;
-          [shortcuts[index], shortcuts[destination]] = [shortcuts[destination], shortcuts[index]];
-          this.draw();
-          const card = this.contentEl.querySelectorAll(".portable-home-shortcut-card")[destination];
-          const sameDirection = card?.querySelector(`[data-shortcut-move="${direction}"]:not(.is-disabled)`);
-          const availableDirection = card?.querySelector("[data-shortcut-move]:not(.is-disabled)");
-          (sameDirection ?? availableDirection)?.focus();
-        });
-    });
-  }
-
-  addIconButton(setting, label, icon, onPick, allowEmoji = false) {
-    const tooltip = `Choose icon for ${label}`;
-    setting.addExtraButton(button => {
-      button.setTooltip(tooltip).onClick(() => {
-        new IconPicker(this.app, picked => {
-          onPick(picked);
-          this.draw();
-        }, allowEmoji).open();
-      });
-      const element = button.extraSettingsEl;
-      element.addClass("portable-home-icon-picker");
-      element.setAttribute("aria-label", tooltip);
-      if (icon && allowEmoji && !getIcon(icon)) element.setText(icon);
-      else button.setIcon(icon || "shapes");
-    });
-  }
-
-  addColorButton(setting, label, color, onPick) {
-    const tooltip = `Color for ${label} · ${colors.get(color) ?? "Automatic"}`;
-    setting.addExtraButton(button => {
-      button.setIcon("palette").setTooltip(tooltip).onClick(() => {
-        new ColorPicker(this.app, picked => {
-          onPick(picked);
-          this.draw();
-        }).open();
-      });
-      button.extraSettingsEl.addClass("portable-home-color-picker");
-      button.extraSettingsEl.setAttribute("aria-label", tooltip);
-      applyColor(button.extraSettingsEl, color);
-    });
-  }
-
-  visibleOptions(panel, name, key) {
-    const visibility = new Setting(panel).setName("Show on Home");
-    const options = panel.createDiv();
-    options.hidden = !this.draft[key];
-    visibility.addToggle(toggle => toggle
-      .setTooltip(`Show ${name} on Home`)
-      .setValue(this.draft[key])
-      .onChange(enabled => {
-        this.draft[key] = enabled;
-        options.hidden = !enabled;
-      }));
-    return options;
-  }
-
-  drawFolders(panel) {
-    panel.createEl("p", { text: "Choose which folders appear in the Home index." });
-    const folders = this.plugin.mainFolders();
-    for (const folder of folders) {
-      const current = this.draft.folderIcons.find(entry => entry.path === folder.path);
-      const excluded = this.draft.excludedFolders.includes(folder.path);
-      const iconLabel = current ? current.icon.replace(/^lucide-/, "") : "Automatic icon";
-      const setting = new Setting(panel).setName(folder.name)
-        .setDesc(excluded ? `Hidden from Home · ${iconLabel}` : iconLabel);
-      setting.addToggle(toggle => toggle
-        .setTooltip(`Show ${folder.name} in the Home index`)
-        .setValue(!excluded)
-        .onChange(show => {
-          if (show) this.draft.excludedFolders = this.draft.excludedFolders.filter(path => path !== folder.path);
-          else this.draft.excludedFolders.push(folder.path);
-          setting.setDesc(show ? iconLabel : `Hidden from Home · ${iconLabel}`);
-        }));
-      this.addIconButton(setting, folder.name, current?.icon, icon => {
-        if (current) current.icon = icon;
-        else this.draft.folderIcons.push({ path: folder.path, icon });
-      });
-      if (current) {
-        setting.addExtraButton(button => {
-          const tooltip = `Restore default icon for ${folder.name}`;
-          button.setIcon("rotate-ccw").setTooltip(tooltip).onClick(() => {
-            this.draft.folderIcons = this.draft.folderIcons.filter(entry => entry !== current);
-            this.draw();
-          });
-          button.extraSettingsEl.setAttribute("aria-label", tooltip);
-        });
-      }
-      const currentColor = this.draft.folderColors.find(entry => entry.path === folder.path);
-      this.addColorButton(setting, folder.name, currentColor?.color, color => {
-        this.draft.folderColors = this.draft.folderColors.filter(entry => entry.path !== folder.path);
-        if (color) this.draft.folderColors.push({ path: folder.path, color });
-      });
-    }
-    if (!folders.length) panel.createEl("p", { text: "Create a top-level folder to configure it here." });
-  }
-
-  drawPriorities(panel) {
-    const source = this.draft.priorities;
-    const visibility = new Setting(panel).setName("Show on Home");
-    const options = panel.createDiv();
-    options.hidden = !source.enabled;
-    visibility.addToggle(toggle => toggle
-      .setTooltip("Show Next Actions on Home")
-      .setValue(source.enabled)
-      .onChange(enabled => {
-        source.enabled = enabled;
-        options.hidden = !enabled;
-      }));
-
-    this.noteSetting(options, "Priority checklist (optional)", source);
-    const file = this.plugin.note(source.path);
-    const headings = [...new Set((file ? this.app.metadataCache.getFileCache(file)?.headings ?? [] : [])
-      .map(entry => entry.heading).filter(Boolean))];
-    new Setting(options).setName("Heading").setClass("portable-home-heading-setting")
-      .setDesc(file ? "Choose a section or use the whole note." : "Choose a checklist first.")
-      .addDropdown(dropdown => {
-        dropdown.addOption("", "Whole note");
-        if (source.heading && !headings.includes(source.heading)) {
-          dropdown.addOption(source.heading, `${source.heading} (missing)`);
-        }
-        for (const heading of headings) dropdown.addOption(heading, heading);
-        dropdown.selectEl.setAttribute("aria-label", "Checklist heading");
-        dropdown.setValue(source.heading).setDisabled(!headings.length && !source.heading)
-          .onChange(heading => { source.heading = heading; });
-      });
-  }
-
-  chooseNote(target) {
-    new NotePicker(this.plugin, this.source, file => this.setNote(target, file.path)).open();
-  }
-
-  setNote(target, path) {
-    if (target === this.draft.priorities && target.path !== path) target.heading = "";
-    if ("preview" in target && target.path !== path) target.preview = false;
-    target.path = path;
-    this.draw();
-  }
-
-  noteSetting(container, label, target) {
-    const setting = new Setting(container).setName(label)
-      .setDesc(target.path || "Choose a note");
-    setting.addExtraButton(button => {
-      const tooltip = `Choose note for ${label}`;
-      button.setIcon("file-search").setTooltip(tooltip).onClick(() => this.chooseNote(target));
-      button.extraSettingsEl.setAttribute("aria-label", tooltip);
-    });
-    if (target.path) setting.addExtraButton(button => {
-      const tooltip = `Clear note for ${label}`;
-      button.setIcon("unlink").setTooltip(tooltip).onClick(() => this.setNote(target, ""));
-      button.extraSettingsEl.setAttribute("aria-label", tooltip);
-    });
-    return setting;
+    };
   }
 }
+
 
 module.exports = class PortableHome extends Plugin {
   async onload() {
@@ -1639,6 +1839,7 @@ module.exports = class PortableHome extends Plugin {
     this.hasSettingsFile = false;
     this.register(() => {
       this.disposed = true;
+      this.settingsModal?.close();
       this.secretModal?.close();
     });
     await this.reloadSettings();
@@ -1671,6 +1872,7 @@ module.exports = class PortableHome extends Plugin {
         .onClick(() => void this.openSecret(file)));
     }));
 
+    this.registerPins();
     this.addCommand({ id: "configure", name: "Configure Home", callback: () => this.configure() });
     if (startingUp && this.settings.openOnStartup) {
       workspace.onLayoutReady(() => { void this.openStartupHome(); });
@@ -1702,6 +1904,90 @@ module.exports = class PortableHome extends Plugin {
         .then(saved => { if (!saved) refresh(file, oldPath); });
     }));
   }
+
+  canPin(file) {
+    return file instanceof TFile && file.extension === "md" &&
+      ![...this.blocks].some(block => block.source === file.path);
+  }
+
+  registerPins() {
+    const { workspace } = this.app;
+    const actions = [
+      { id: "pin-to-home", title: "Pin to Quiet Home", icon: "pin", mode: "shortcut" },
+      { id: "pin-with-preview", title: "Pin with preview", icon: "panel-top", mode: "preview" },
+      { id: "unpin-from-home", title: "Unpin from Quiet Home", icon: "pin-off", mode: "remove" }
+    ];
+    const available = (action, file) => {
+      const current = this.settings.shortcuts.find(entry => entry.path === file.path);
+      if (action.mode === "remove") return !!current;
+      if (action.mode === "preview") return !current?.preview;
+      return !current || current.preview;
+    };
+    this.registerEvent(workspace.on("file-menu", (menu, file) => {
+      if (!this.canPin(file)) return;
+      for (const action of actions) {
+        if (!available(action, file)) continue;
+        const toButton = action.mode === "shortcut" && this.settings.shortcuts.some(item => item.path === file.path);
+        menu.addItem(item => item.setIcon(action.icon).setTitle(toButton ? "Show as shortcut" : action.title)
+          .onClick(() => void this.pinNote(file, action.mode)));
+      }
+    }));
+    for (const action of actions) {
+      this.addCommand({
+        id: action.id, name: action.title,
+        checkCallback: checking => {
+          const file = workspace.getActiveFile();
+          if (!this.canPin(file) || !available(action, file)) return false;
+          if (!checking) void this.pinNote(file, action.mode);
+          return true;
+        }
+      });
+    }
+  }
+
+  async pinNote(file, mode) {
+    if (!this.canPin(file)) return;
+    const path = file.path;
+    let removed, message;
+    const saved = await this.writeSettings(current => {
+      if (this.note(path) !== file) return null;
+      const next = readSettings(current);
+      const index = next.shortcuts.findIndex(entry => entry.path === path);
+      if (mode === "remove") {
+        if (index < 0) return null;
+        removed = { item: next.shortcuts[index], index };
+        next.shortcuts[index] = emptyShortcut();
+      } else if (!addShortcut(next.shortcuts, path, mode === "preview")) {
+        message = "Quick Access is full. Remove one of the six shortcuts first.";
+        return null;
+      }
+      return next;
+    });
+    if (message) new Notice(message);
+    if (!saved) return;
+    if (!removed) {
+      new Notice(this.settings.quickAccessEnabled ? "Pinned to Quiet Home." :
+        "Pinned. Turn on Quick Access in Home settings to see it.");
+      return;
+    }
+    const content = activeDocument.createDocumentFragment();
+    content.createSpan({ text: "Removed from Quiet Home. " });
+    const undo = content.createEl("button", { text: "Undo" });
+    const notice = new Notice(content, 8000);
+    undo.onclick = () => {
+      notice.hide();
+      void this.writeSettings(current => {
+        const next = readSettings(current);
+        removed.item.path = file.path;
+        if (!this.canPin(file) || this.note(file.path) !== file || !restoreShortcut(next.shortcuts, removed)) {
+          new Notice("Quick Access changed. Check your shortcuts before pinning this note again.");
+          return null;
+        }
+        return next;
+      });
+    };
+  }
+
 
   refreshPreviews(file) {
     for (const block of this.blocks) {
@@ -1949,8 +2235,14 @@ module.exports = class PortableHome extends Plugin {
       .sort((a, b) => folderRank(a) - folderRank(b) || alphabetical.compare(a.name, b.name));
   }
 
-  configure(source = this.app.workspace.getActiveFile()?.path) {
-    new HomeSettings(this, source).open();
+  configure(source) {
+    if (this.settingsModal) return;
+    if (!source) {
+      const active = this.app.workspace.getActiveFile()?.path;
+      source = [...this.blocks].find(block => block.source === active)?.source || this.settings.startupPath;
+    }
+    this.settingsModal = new HomeSettings(this, source);
+    this.settingsModal.open();
   }
 
   onExternalSettingsChange() {
