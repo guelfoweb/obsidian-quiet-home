@@ -59,7 +59,8 @@ function readSettings(saved) {
     priorities: {
       path: asText(priorities?.path),
       heading: priorities?.headingEnabled === false ? "" : asText(priorities?.heading),
-      enabled: priorities?.enabled !== false
+      enabled: priorities?.enabled !== false,
+      autoComplete: priorities?.autoComplete === true
     },
     recentNotesEnabled: saved?.recentNotesEnabled !== false,
     foldersEnabled: saved?.foldersEnabled !== false,
@@ -119,7 +120,8 @@ function mergeSettings(base, mine, incoming, choices = []) {
   const checklist = sources.map(({ priorities: { path, heading } }) => ({ path, heading }));
   result.priorities = {
     ...pick("Next Actions checklist", ...checklist),
-    enabled: pick("Show Next Actions", ...sources.map(s => s.priorities.enabled))
+    enabled: pick("Show Next Actions", ...sources.map(s => s.priorities.enabled)),
+    autoComplete: pick("Move completed tasks", ...sources.map(s => s.priorities.autoComplete))
   };
 
   result.shortcuts = mergeShortcuts(sources.map(s => s.shortcuts), pick);
@@ -212,6 +214,72 @@ function checklistItems(cache, heading) {
     : Infinity;
   return (cache.listItems ?? []).filter(({ task, position }) =>
     typeof task === "string" && position.start.line > start && position.start.line < end);
+}
+
+
+// Move only standalone Markdown tasks with an unambiguous heading.
+// The origin comment travels with the task across devices.
+function moveCompleted(text, cache) {
+  if (!cache || hasEnvelope(text) || hasDashboard(text)) return text;
+  const newline = text.includes("\r\n") ? "\r\n" : "\n";
+  const lines = text.split(/\r?\n/);
+  const marker = "> %% quiet-home:auto-complete %%";
+  const origin = /\s+%% quiet-home:origin=(\S+) %%\s*$/;
+  const task = /^([-+*] \[)([ xX])(\] .+)$/;
+  const headers = (cache.headings || []).map(h => h.position.start.line)
+    .filter(i => /^#{1,6} +\S/.test(lines[i]));
+  const blocks = new Set((cache.listItems || []).filter(item =>
+    typeof item.task === "string" && item.position.start.line === item.position.end.line
+  ).map(item => item.position.start.line));
+  let start = lines.indexOf("> [!success]- Completed");
+  if (start < 0 && lines.some(line => /^>\s*\[![^\]]+\][+-]?\s+Completed\s*$/i.test(line))) return text;
+  let end = start + 1;
+  if (start >= 0) {
+    while (end < lines.length && /^>/.test(lines[end])) end++;
+    if (!lines.slice(start, end).includes(marker)) return text;
+  }
+  const remove = new Set(), add = new Map(), completed = [];
+  const append = (i, line) => {
+    if (!add.has(i)) add.set(i, []);
+    add.get(i).push(line);
+  };
+  for (const i of blocks) {
+    const line = lines[i];
+    if (i > start && i < end) {
+      const match = /^> (.*)$/.exec(line);
+      const item = match && task.exec(match[1]);
+      const tag = match && origin.exec(match[1]);
+      if (!item || item[2] !== " " || !tag) continue;
+      let heading;
+      try { heading = decodeURIComponent(tag[1]); } catch { continue; }
+      const destinations = headers.filter(h => lines[h] === heading && (start < 0 || h < start || h >= end));
+      if (destinations.length !== 1) continue;
+      // Insert immediately below the original heading.
+      append(destinations[0] + 1, match[1].slice(0, tag.index));
+      remove.add(i);
+      continue;
+    }
+    const item = task.exec(line);
+    if (!item || item[2].toLowerCase() !== "x" || origin.test(line)) continue;
+    const h = headers.filter(h => h < i).at(-1);
+    if (h === undefined || headers.filter(j => lines[j] === lines[h]).length !== 1) continue;
+    // Keep parent tasks and continuations in place.
+    if (/^\s+\S/.test(lines[i + 1] || "")) continue;
+    completed.push("> " + line + " %% quiet-home:origin=" + encodeURIComponent(lines[h]) + " %%");
+    remove.add(i);
+  }
+  if (!remove.size) return text;
+  if (completed.length && start >= 0) append(end, [">", ...completed].join(newline));
+  const result = [];
+  for (let i = 0; i <= lines.length; i++) {
+    if (add.has(i)) result.push(...add.get(i));
+    if (i < lines.length && !remove.has(i)) result.push(lines[i]);
+  }
+  if (completed.length && start < 0) {
+    if (result.at(-1) !== "") result.push("");
+    result.push("> [!success]- Completed", marker, ">", ...completed, "");
+  }
+  return result.join(newline);
 }
 
 function taskChange(snapshot, task) {
@@ -1738,6 +1806,8 @@ class HomeSettings extends Modal {
   drawActions(panel) {
     const target = this.draft.priorities;
     this.toggle(panel, "Show on Home", target, "enabled");
+    this.toggle(panel, "Move completed tasks", target, "autoComplete");
+    panel.createDiv({ cls: "qh-help", text: "Move checked tasks in the checklist to Completed. Uncheck to restore the original heading." });
     const row = panel.createDiv("qh-item");
     const choose = path => {
       if (target.path !== path) target.heading = "";
@@ -1841,10 +1911,12 @@ module.exports = class PortableHome extends Plugin {
       this.disposed = true;
       this.settingsModal?.close();
       this.secretModal?.close();
+      clearTimeout(this.completedTimer);
     });
     await this.reloadSettings();
     this.unlocked = new UnlockedNotes(this);
     this.watchSettingsWindows(workspace);
+    this.scheduleCompleted(this.note(this.settings.priorities.path));
     this.registerMarkdownCodeBlockProcessor(BLOCK, (_source, element, context) => {
       context.addChild(new HomeBlock(this, element, context.sourcePath));
     });
@@ -1890,6 +1962,7 @@ module.exports = class PortableHome extends Plugin {
     this.registerEvent(this.app.vault.on("delete", refresh));
     this.registerEvent(this.app.metadataCache.on("changed", file => {
       this.refreshPreviews(file);
+      this.scheduleCompleted(file);
       if (file.path === this.settings.priorities.path) {
         for (const block of this.blocks) block.renderPriorities();
       }
@@ -1903,6 +1976,40 @@ module.exports = class PortableHome extends Plugin {
       void this.writeSettings(current => settingsAfterRename(current, oldPath, newPath))
         .then(saved => { if (!saved) refresh(file, oldPath); });
     }));
+  }
+
+
+  scheduleCompleted(file) {
+    if (this.disposed || !file || !this.settings.priorities.autoComplete ||
+        file.path !== this.settings.priorities.path) return;
+    clearTimeout(this.completedTimer);
+    this.completedTimer = setTimeout(() => void this.updateCompleted(file), 400);
+  }
+
+  async updateCompleted(file) {
+    if (this.disposed || !this.settings.priorities.autoComplete ||
+        file.path !== this.settings.priorities.path) return;
+    const { vault, metadataCache } = this.app;
+    try {
+      const cache = metadataCache.getFileCache(file);
+      const text = await vault.cachedRead(file);
+      const next = moveCompleted(text, cache);
+      if (next === text || !editorsMatch(this.app, file, text)) return;
+      const skip = new Error("Checklist changed");
+      try {
+        await vault.process(file, current => {
+          if (current !== text || metadataCache.getFileCache(file) !== cache ||
+              !editorsMatch(this.app, file, text) || this.disposed ||
+              !this.settings.priorities.autoComplete || file.path !== this.settings.priorities.path) throw skip;
+          return next;
+        });
+      } catch (error) {
+        if (error !== skip) throw error;
+      }
+    } catch (error) {
+      console.warn("Quiet Home could not move completed tasks.", error);
+      new Notice("Could not move completed tasks. Check the checklist.");
+    }
   }
 
   canPin(file) {
@@ -2252,6 +2359,7 @@ module.exports = class PortableHome extends Plugin {
   applySettings(settings) {
     if (this.disposed || sameValue(settings, this.settings)) return;
     this.settings = settings;
+    this.scheduleCompleted(this.note(settings.priorities.path));
     for (const block of this.blocks) block.reset();
   }
 

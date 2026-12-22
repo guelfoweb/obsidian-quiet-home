@@ -15,8 +15,8 @@ const obsidian = {
   Notice: class { constructor(message) { this.message = message; } }
 };
 const code = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
-const { Home, SettingsEditor, readSettings, addShortcut, restoreShortcut } = vm.runInNewContext(
-  code + "\n;({ Home: module.exports, SettingsEditor, readSettings, addShortcut, restoreShortcut })",
+const { Home, SettingsEditor, readSettings, addShortcut, restoreShortcut, moveCompleted } = vm.runInNewContext(
+  code + "\n;({ Home: module.exports, SettingsEditor, readSettings, addShortcut, restoreShortcut, moveCompleted })",
   { module: {}, require: id => { assert.equal(id, "obsidian"); return obsidian; },
     TextEncoder, TextDecoder, console: { warn() {} }, setTimeout, clearTimeout }
 );
@@ -181,4 +181,40 @@ test("Undo keeps newer pins and refuses duplicates and full lists", () => {
   for (const name of ["C", "D", "E", "F"]) addShortcut(slots, name + ".md", false);
   assert.equal(restoreShortcut(slots, { item: { path: "Extra.md" }, index: 0 }), false);
   assert.equal(slots.length, 6);
+});
+
+function checklistCache(text) {
+  const pos = line => ({ start: { line }, end: { line } });
+  const lines = text.split(/\r?\n/);
+  return {
+    headings: lines.flatMap((line, i) => /^#/.test(line) ? [{ position: pos(i) }] : []),
+    listItems: lines.flatMap((line, i) => /^(?:> )?[-+*] \[[ xX]\]/.test(line) ? [{ task: "x", position: pos(i) }] : [])
+  };
+}
+const move = text => moveCompleted(text, checklistCache(text));
+
+test("completed tasks move into a collapsed callout and return to their source heading", () => {
+  const before = "## Priorities\n- [x] First\n- [ ] Second\n\n## Work\n- [x] Third\n";
+  const changed = move(before);
+  assert.match(changed, /quiet-home:origin=%23%23%20Priorities/);
+  assert.match(changed, /quiet-home:origin=%23%23%20Work/);
+  assert.equal(move(changed), changed);
+  const reopened = move(changed.replace("> - [x] Third", "> - [ ] Third"));
+  assert.match(reopened, /## Work\n- \[ \] Third/);
+  assert.equal(reopened.match(/Third/g).length, 1);
+});
+
+test("existing origin comments restore tasks and ambiguous legacy tasks stay intact", () => {
+  const text = "## 🏠 Personal\n\n> [!success]- Completed\n> %% quiet-home:auto-complete %%\n> **Other tasks**\n> - [ ] Unknown\n> - [ ] Known %% quiet-home:origin=%23%23%20%F0%9F%8F%A0%20Personal %%\n";
+  const result = move(text);
+  assert.match(result, /## 🏠 Personal\n- \[ \] Known/);
+  assert.match(result, /> - \[ \] Unknown/);
+  assert.equal(move(result), result);
+});
+
+test("nested, multiline, code and ambiguous-heading tasks are preserved", () => {
+  const text = "## Work\n- [x] Parent\n  - [ ] Child\n## Work\n- [x] Duplicate\n";
+  assert.equal(move(text), text);
+  const code = "## Work\n```\n- [x] Example\n```\n";
+  assert.equal(moveCompleted(code, {headings: [{position:{start:{line:0}}}],listItems:[]}), code);
 });

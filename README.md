@@ -42,7 +42,7 @@ Select the gear on Home. Changes save automatically. Use the back arrow to retur
 
 - **General** — Set the title, startup behavior, and destination folder for new notes.
 - **Quick Access** — Tap a shortcut to edit its label, icon, color, or preview. Use **+ Add shortcut** to choose another note.
-- **Next Actions** — Pick a checklist or heading. Checking off a task updates the original note.
+- **Next Actions** — Pick a checklist or heading. Checking off a task updates the original note. Enable **Move completed tasks** to move standalone checked tasks into a Completed callout and return them to their original heading when unchecked. Older tasks without an original heading stay in place.
 - **Recent Notes** — Show or hide your five most recently edited notes. Enable the **Bases** core plugin for this table.
 - **Folders** — Use the switches to hide folders. Tap a folder to change its icon or color.
 - **Section order** — Drag a handle or tap it to move a section. Shortcuts work the same way.
