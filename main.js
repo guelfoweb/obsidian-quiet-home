@@ -92,6 +92,25 @@ function parseSettings(text) {
     }
   }
   if (!known) throw new Error("No Quiet Home settings found.");
+  const checkFields = (value, schema, label) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid " + label);
+    for (const [key, type] of Object.entries(schema)) {
+      if (key in value && typeof value[key] !== type) throw new Error("Invalid " + label + " field: " + key);
+    }
+  };
+  if ("priorities" in data) checkFields(data.priorities, {
+    path: "string", heading: "string", enabled: "boolean", headingEnabled: "boolean", autoComplete: "boolean"
+  }, "checklist");
+  for (const [key, schema] of [
+    ["shortcuts", { path: "string", label: "string", icon: "string", color: "string", preview: "boolean" }],
+    ["folderIcons", { path: "string", icon: "string" }],
+    ["folderColors", { path: "string", color: "string" }]
+  ]) {
+    for (const item of data[key] || []) checkFields(item, schema, key);
+  }
+  for (const key of ["sectionOrder", "excludedFolders"]) {
+    if ((data[key] || []).some(item => typeof item !== "string")) throw new Error("Invalid " + key);
+  }
   return data;
 }
 
@@ -158,7 +177,11 @@ function mergeShortcuts(lists, pick) {
       return pick("Quick Access shortcuts and order", ...lists);
     }
   }
-  const order = pick("Shortcut order", ...paths);
+  const [before, localOrder, remoteOrder] = paths;
+  const appended = order => sameValue(order.slice(0, before.length), before);
+  const order = appended(localOrder) && appended(remoteOrder)
+    ? [...new Set([...before, ...localOrder.slice(before.length), ...remoteOrder.slice(before.length)])]
+    : pick("Shortcut order", ...paths);
   return order.map(path => {
     const items = maps.map(map => map.get(path));
     const present = items.filter(Boolean);
@@ -229,10 +252,12 @@ function moveCompleted(text, cache) {
   const task = /^([-+*] \[)([ xX])(\] .+)$/;
   const headers = (cache.headings || []).map(h => h.position.start.line)
     .filter(i => /^#{1,6} +\S/.test(lines[i]));
-  const blocks = new Set((cache.listItems || []).filter(item =>
+  const blocks = new Map((cache.listItems || []).filter(item =>
     typeof item.task === "string" && item.position.start.line === item.position.end.line
-  ).map(item => item.position.start.line));
-  let start = lines.indexOf("> [!success]- Completed");
+  ).map(item => [item.position.start.line, item.task]));
+  const starts = lines.flatMap((line, i) => line === "> [!success]- Completed" ? [i] : []);
+  if (starts.length > 1) return text;
+  const start = starts[0] ?? -1;
   if (start < 0 && lines.some(line => /^>\s*\[![^\]]+\][+-]?\s+Completed\s*$/i.test(line))) return text;
   let end = start + 1;
   if (start >= 0) {
@@ -244,13 +269,16 @@ function moveCompleted(text, cache) {
     if (!add.has(i)) add.set(i, []);
     add.get(i).push(line);
   };
-  for (const i of blocks) {
+  for (const [i, indexedTask] of blocks) {
     const line = lines[i];
+    if (typeof line !== "string") continue;
+    const parsed = task.exec(line.replace(/^> /, ""));
+    if (!parsed || parsed[2] !== indexedTask) continue;
     if (i > start && i < end) {
       const match = /^> (.*)$/.exec(line);
       const item = match && task.exec(match[1]);
       const tag = match && origin.exec(match[1]);
-      if (!item || item[2] !== " " || !tag) continue;
+      if (!item || item[2] !== " " || !tag || /^>\s{2,}\S/.test(lines[i + 1] || "")) continue;
       let heading;
       try { heading = decodeURIComponent(tag[1]); } catch { continue; }
       const destinations = headers.filter(h => lines[h] === heading && (start < 0 || h < start || h >= end));
@@ -393,6 +421,7 @@ function fromBase64(value) {
 }
 
 function readSecret(text) {
+  if (typeof text !== "string" || text.length > SECRET_LIMIT * 2) throw new Error("Invalid secret note size.");
   const lines = text.trim().split(/\r?\n/);
   if (lines[0] !== SECRET_FENCE || lines[1] !== "QH1" || lines.at(-1) !== "```") {
     throw new Error("Unknown secret note format.");
@@ -703,7 +732,9 @@ class HomeBlock extends MarkdownRenderChild {
     let body = "Choose or create a checklist.";
     let heading = "";
     let hasChecklist = false;
-    if (file && file.path !== this.source) {
+    if (file && this.plugin.unlocked?.isProtected(file)) {
+      body = "Checklist hidden while the note is unlocked.";
+    } else if (file && file.path !== this.source) {
       heading = source.heading;
       const cache = this.plugin.app.metadataCache.getFileCache(file);
       if (heading && cache && !cache.headings?.some(entry => entry.heading === heading)) {
@@ -929,7 +960,9 @@ class HomeBlock extends MarkdownRenderChild {
       const change = snapshot === null ? null : taskChange(snapshot, task);
       if (!change) throw new Error("The checklist changed.");
       await vault.process(file, current => {
-        if (current !== snapshot || component !== this.prioritiesComponent) {
+        if (current !== snapshot || component !== this.prioritiesComponent ||
+            this.plugin.unlocked?.isProtected(file) || hasEnvelope(current) ||
+            !editorsMatch(this.plugin.app, file, current)) {
           throw new Error("The checklist changed.");
         }
         return change.content;
@@ -1074,17 +1107,25 @@ class UnlockedNotes {
     this.entries = new Map();
     this.buttons = new Map();
     const paths = this.app.loadLocalStorage(UNLOCKED_PATHS);
-    this.restoring = new Set(Array.isArray(paths) ? paths : []);
+    this.restoring = new Set(Array.isArray(paths) ? paths.filter(path => typeof path === "string" && path) : []);
     const { workspace, vault } = this.app;
     plugin.registerEvent(workspace.on("file-open", () => this.updateButtons()));
     plugin.registerEvent(workspace.on("layout-change", () => this.updateButtons()));
     plugin.registerEvent(workspace.on("active-leaf-change", () => this.updateButtons()));
-    plugin.registerEvent(vault.on("rename", file => {
-      if (this.entries.has(file) || (file instanceof TFolder && this.entries.size)) this.changed();
+    plugin.registerEvent(vault.on("rename", (file, oldPath) => {
+      let moved = false;
+      for (const path of [...this.restoring]) {
+        if (path !== oldPath && !path.startsWith(oldPath + "/")) continue;
+        this.restoring.delete(path);
+        this.restoring.add(file.path + path.slice(oldPath.length));
+        moved = true;
+      }
+      if (moved || this.entries.has(file) || (file instanceof TFolder && this.entries.size)) this.changed();
     }));
     plugin.registerEvent(vault.on("delete", file => this.forget(file)));
     // Drop a stale reminder when sync brings in an already locked version.
     plugin.registerEvent(this.app.metadataCache.on("changed", (file, data) => {
+      if (this.restoring.has(file.path)) void this.restore();
       if (!this.entries.has(file) || !data?.startsWith(SECRET_FENCE)) return;
       const session = this.entries.get(file);
       void vault.cachedRead(file).then(current => {
@@ -1108,42 +1149,56 @@ class UnlockedNotes {
   }
 
   async restore() {
-    if (!this.restoring.size) return;
+    if (!this.restoring.size || this.restoreInProgress) return;
+    this.restoreInProgress = true;
+    try {
+      await this.restorePending();
+    } finally {
+      this.restoreInProgress = false;
+    }
+  }
+
+  async restorePending() {
     let count = 0;
-    for (const path of this.restoring) {
+    let changed = false;
+    for (const path of [...this.restoring]) {
       if (this.plugin.disposed) return;
       const file = typeof path === "string" && this.plugin.note(path);
       if (!file) continue;
       try {
         const text = await this.app.vault.read(file);
         if (this.plugin.disposed) return;
+        if (file.path !== path || !this.restoring.has(path)) continue;
         if (!hasEnvelope(text) && !this.entries.has(file)) {
           this.entries.set(file, null);
           count++;
         }
+        this.restoring.delete(path);
+        changed = true;
       } catch {
         // A missing file may still be arriving from sync.
         continue;
       }
     }
     if (this.plugin.disposed) return;
-    this.restoring.clear();
-    this.changed();
+    if (changed) this.changed();
     if (count) new Notice(count === 1 ? "One note is still unlocked. Use Lock in its toolbar." :
       count + " notes are still unlocked. Use Lock in each note’s toolbar.");
   }
 
   remember(file, key, salt) {
+    this.restoring.delete(file.path);
     this.entries.set(file, { key, salt });
     this.changed();
   }
 
   forget(file) {
-    if (this.entries.delete(file)) this.changed();
+    const pending = this.restoring.delete(file.path);
+    if (this.entries.delete(file) || pending) this.changed();
   }
 
   changed() {
-    const paths = Array.from(this.entries.keys(), file => file.path);
+    const paths = [...new Set([...this.restoring, ...Array.from(this.entries.keys(), file => file.path)])];
     try {
       this.app.saveLocalStorage(UNLOCKED_PATHS, paths.length ? paths : null);
     } catch {
@@ -2009,9 +2064,9 @@ module.exports = class PortableHome extends Plugin {
     };
     this.registerEvent(this.app.vault.on("create", refresh));
     this.registerEvent(this.app.vault.on("delete", refresh));
-    this.registerEvent(this.app.metadataCache.on("changed", file => {
+    this.registerEvent(this.app.metadataCache.on("changed", (file, data, cache) => {
       this.refreshPreviews(file);
-      this.scheduleCompleted(file);
+      this.scheduleCompleted(file, data, cache);
       if (file.path === this.settings.priorities.path) {
         for (const block of this.blocks) block.renderPriorities();
       }
@@ -2028,28 +2083,33 @@ module.exports = class PortableHome extends Plugin {
   }
 
 
-  scheduleCompleted(file) {
-    if (this.disposed || !file || !this.settings.priorities.autoComplete ||
-        file.path !== this.settings.priorities.path) return;
-    clearTimeout(this.completedTimer);
-    this.completedTimer = setTimeout(() => void this.updateCompleted(file), 400);
+  canMoveCompleted(file) {
+    return !this.disposed && !!file && this.settings.priorities.autoComplete &&
+      file.path === this.settings.priorities.path && this.note(file.path) === file &&
+      !this.unlocked?.isProtected(file);
   }
 
-  async updateCompleted(file) {
-    if (this.disposed || !this.settings.priorities.autoComplete ||
-        file.path !== this.settings.priorities.path) return;
+  scheduleCompleted(file, data, cache) {
+    if (!this.canMoveCompleted(file)) return;
+    clearTimeout(this.completedTimer);
+    this.completedTimer = setTimeout(() => void this.updateCompleted(file, data, cache), 400);
+  }
+
+  async updateCompleted(file, indexedText, indexedCache) {
+    if (!this.canMoveCompleted(file)) return;
     const { vault, metadataCache } = this.app;
     try {
-      const cache = metadataCache.getFileCache(file);
-      const text = await vault.cachedRead(file);
+      const cache = indexedCache || metadataCache.getFileCache(file);
+      const text = await vault.read(file);
+      if ((typeof indexedText === "string" && text !== indexedText) ||
+          metadataCache.getFileCache(file) !== cache) return;
       const next = moveCompleted(text, cache);
       if (next === text || !editorsMatch(this.app, file, text)) return;
       const skip = new Error("Checklist changed");
       try {
         await vault.process(file, current => {
           if (current !== text || metadataCache.getFileCache(file) !== cache ||
-              !editorsMatch(this.app, file, text) || this.disposed ||
-              !this.settings.priorities.autoComplete || file.path !== this.settings.priorities.path) throw skip;
+              !editorsMatch(this.app, file, text) || !this.canMoveCompleted(file)) throw skip;
           return next;
         });
       } catch (error) {
@@ -2306,6 +2366,9 @@ module.exports = class PortableHome extends Plugin {
         new Notice("Note locked.");
       }
       this.refreshPreviews(file);
+      if (file.path === this.settings.priorities.path) {
+        for (const block of this.blocks) block.renderPriorities();
+      }
       const views = noteViews(this.app, file);
       const recent = workspace.getMostRecentLeaf();
       const destination = views.find(view => view.leaf === recent)?.leaf ?? views[0]?.leaf;

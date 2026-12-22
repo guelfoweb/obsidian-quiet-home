@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const { webcrypto } = require("node:crypto");
 
 // Exercise the shipped plugin, including its read/merge/write queue. Only the
 // Obsidian UI and vault adapter are replaced. No vault or network is needed.
@@ -18,10 +19,10 @@ const obsidian = {
   Notice: class { constructor(message) { this.message = message; } }
 };
 const code = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
-const { Home, SettingsEditor, readSettings, addShortcut, restoreShortcut, moveCompleted, HomeBlock } = vm.runInNewContext(
-  code + "\n;({ Home: module.exports, SettingsEditor, readSettings, addShortcut, restoreShortcut, moveCompleted, HomeBlock })",
+const { Home, SettingsEditor, readSettings, addShortcut, restoreShortcut, moveCompleted, HomeBlock, UnlockedNotes, parseSettings, readSecret, sealNote, secretKey, readCleartext, sealWithKey } = vm.runInNewContext(
+  code + "\n;({ Home: module.exports, SettingsEditor, readSettings, addShortcut, restoreShortcut, moveCompleted, HomeBlock, UnlockedNotes, parseSettings, readSecret, sealNote, secretKey, readCleartext, sealWithKey })",
   { module: {}, require: id => { assert.equal(id, "obsidian"); return obsidian; },
-    TextEncoder, TextDecoder, console: { warn() {} }, setTimeout, clearTimeout }
+    TextEncoder, TextDecoder, Blob, btoa, atob, crypto: webcrypto, console: { warn() {} }, setTimeout, clearTimeout }
 );
 
 function setup(data = { title: "Desk" }) {
@@ -191,7 +192,7 @@ function checklistCache(text) {
   const lines = text.split(/\r?\n/);
   return {
     headings: lines.flatMap((line, i) => /^#/.test(line) ? [{ position: pos(i) }] : []),
-    listItems: lines.flatMap((line, i) => /^(?:> )?[-+*] \[[ xX]\]/.test(line) ? [{ task: "x", position: pos(i) }] : [])
+    listItems: lines.flatMap((line, i) => /^(?:> )?[-+*] \[[ xX]\]/.test(line) ? [{ task: line.match(/\[([ xX])\]/)[1], position: pos(i) }] : [])
   };
 }
 const move = text => moveCompleted(text, checklistCache(text));
@@ -329,4 +330,71 @@ test("create a To Do checklist in a chosen folder or at the vault root, without 
   assert.equal((await plugin.createChecklist("")).path, "To Do.md");
   assert.equal(await plugin.createChecklist("missing"), null);
   assert.equal(contents.size, 2);
+});
+
+test("independent concurrent shortcut additions are combined", async () => {
+  const { editor, disk } = setup({ shortcuts: [{ path: "A.md" }] });
+  addShortcut(editor.draft.shortcuts, "B.md", false);
+  disk.data.shortcuts.push({ path: "C.md", preview: true });
+  editor.changed();
+  assert.equal(await editor.flush(), true);
+  assert.deepEqual(disk.data.shortcuts.map(item => item.path), ["A.md", "B.md", "C.md"]);
+  assert.equal(disk.data.shortcuts[2].preview, true);
+});
+
+test("malformed nested settings cannot be overwritten by autosave", async () => {
+  const { editor, disk } = setup({ title: "Desk" });
+  disk.data.shortcuts = [{ path: 123 }];
+  editor.draft.title = "Local";
+  editor.changed();
+  assert.equal(await editor.flush(), false);
+  assert.equal(disk.writes, 0);
+  assert.equal(disk.data.shortcuts[0].path, 123);
+  assert.throws(() => parseSettings('{"priorities": []}'));
+});
+
+test("an out-of-date task marker does not move a task", () => {
+  const checked = "## Work\n- [x] Example\n";
+  const oldCache = checklistCache(checked.replace("[x]", "[ ]"));
+  assert.equal(moveCompleted(checked, oldCache), checked);
+  const duplicated = checked + "> [!success]- Completed\n> %% quiet-home:auto-complete %%\n\n> [!success]- Completed\n> %% quiet-home:auto-complete %%\n";
+  assert.equal(move(duplicated), duplicated);
+});
+
+test("unavailable unlocked notes retain their reminder until the files return", async () => {
+  const notes = Object.create(UnlockedNotes.prototype);
+  const file = new File("Present.md");
+  const missing = new File("Missing.md");
+  let stored;
+  const found = new Map([[file.path, file]]);
+  notes.plugin = { note: path => found.get(path) };
+  notes.app = { vault: { read: async () => "Plain text" }, saveLocalStorage: (_, value) => { stored = Array.from(value); } };
+  notes.entries = new Map();
+  notes.restoring = new Set([file.path, missing.path]);
+  notes.updateButtons = () => {};
+  await notes.restore();
+  assert.ok(notes.isProtected(file));
+  assert.ok(notes.isProtected(missing));
+  assert.deepEqual(stored.sort(), ["Missing.md", "Present.md"]);
+  found.set(missing.path, missing);
+  await notes.restore();
+  assert.equal(notes.restoring.size, 0);
+  assert.equal(notes.entries.size, 2);
+});
+
+test("secret note encryption round-trips Unicode and preserves the existing format across edits", async () => {
+  const password = "Synthetic test password only";
+  const text = "## Example\nUnicode: café 🔒\n";
+  const sealed = readSecret(await sealNote(text, password));
+  assert.equal(sealed.salt.length, 16);
+  assert.equal(sealed.iv.length, 12);
+  const key = await secretKey(password, sealed.salt);
+  assert.equal(key.extractable, false);
+  assert.equal(await readCleartext(sealed, key), text);
+  const edited = readSecret(await sealWithKey(text + "Edit", key, sealed.salt));
+  assert.notDeepEqual(Array.from(edited.iv), Array.from(sealed.iv));
+  assert.equal(await readCleartext(edited, key), text + "Edit");
+  const wrongKey = await secretKey("Different synthetic password", sealed.salt);
+  await assert.rejects(readCleartext(sealed, wrongKey));
+  assert.throws(() => readSecret("invalid"));
 });
