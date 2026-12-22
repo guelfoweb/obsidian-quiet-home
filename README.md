@@ -4,7 +4,7 @@
 
 Open one note and pick up where you left off. Quiet Home brings your favorite notes, next three tasks, five recent notes, and folders together in Obsidian.
 
-![Quiet Home with three shortcuts, three pinned cards, tasks, recent notes, and folders](screenshots/quiet-home.png)
+![Quiet Home with two shortcut buttons, four pinned cards, Show more, next actions, recent notes, and folders](screenshots/quiet-home.png)
 
 ## Install
 
@@ -28,6 +28,14 @@ For updates, replace only those three files. Keep `data.json` to preserve your s
 
 </details>
 
+## What’s new in v0.2.3
+
+- Separate settings screens with automatic saving.
+- Pin or unpin notes from their menus, with unlimited shortcuts and optional **Show more / Show less**.
+- Create a To Do checklist in a folder of your choice.
+- Optionally move checked tasks to Completed and restore them to their original heading when unchecked.
+- Improved settings conflict handling and task and note protection safeguards.
+
 ## 📌 Pin a note
 
 Open a note’s menu and choose **Pin to Quiet Home** for a button or **Pin with preview** for a card. You can also use the command palette. Add as many shortcuts and pinned previews as you need.
@@ -47,9 +55,13 @@ Select the gear on Home. Changes save automatically. Use the back arrow to retur
 - **Folders** — Use the switches to hide folders. Tap a folder to change its icon or color.
 - **Section order** — Drag a handle or tap it to move a section. Shortcuts work the same way.
 
-| Edit a shortcut | On your phone |
+| Quick Access | Edit shortcut |
 | --- | --- |
-| ![Live preview of a pinned checklist](screenshots/edit-shortcut.png) | ![Four preview cards in two columns](screenshots/quiet-home-mobile.png) |
+| ![Eight shortcuts with the Show more option](screenshots/quick-access-settings.png) | ![Live preview and shortcut appearance settings](screenshots/edit-shortcut.png) |
+
+| Next Actions | On your phone |
+| --- | --- |
+| ![Checklist and optional automatic task movement](screenshots/next-actions-settings.png) | ![Four preview cards in two columns and Show more](screenshots/quiet-home-mobile.png) |
 
 Use **+** to create a note, the magnifying glass to open **Quick Switcher**, and the eye to hide Home when sharing your screen.
 
