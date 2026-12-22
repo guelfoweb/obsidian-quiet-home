@@ -902,7 +902,12 @@ class HomeBlock extends MarkdownRenderChild {
       if (!embed) return;
       const items = [...embed.querySelectorAll(".task-list-item")]
         .filter(item => item.closest(".internal-embed") === embed);
-      const open = items.filter(item => !item.matches('.is-checked, [data-task="x" i]'));
+      for (const callout of embed.querySelectorAll(".callout")) {
+        const title = callout.querySelector(":scope > .callout-title > .callout-title-inner");
+        callout.classList.toggle("qh-completed-callout", title?.textContent.trim().toLowerCase() === "completed");
+      }
+      const open = items.filter(item =>
+        !item.closest(".qh-completed-callout") && !item.matches('.is-checked, [data-task="x" i]'));
       const visible = new Set(open.slice(0, 3));
       for (const item of [...visible]) {
         for (let parent = item.parentElement?.closest(".task-list-item");

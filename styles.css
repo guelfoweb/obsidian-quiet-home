@@ -601,7 +601,7 @@
   padding-inline-end: calc(var(--size-4-6) * 3);
 }
 
-.portable-home .portable-home-priorities .callout-title {
+.portable-home .portable-home-priorities > .callout > .callout-title {
   position: absolute;
   inset-block-start: var(--size-4-2);
   inset-inline-end: var(--size-4-3);
@@ -613,11 +613,11 @@
   border-radius: var(--radius-s);
 }
 
-.portable-home .portable-home-priorities .callout-title:is(:hover, :focus-visible) {
+.portable-home .portable-home-priorities > .callout > .callout-title:is(:hover, :focus-visible) {
   background: var(--background-modifier-hover);
 }
 
-.portable-home .portable-home-priorities .callout-title-inner {
+.portable-home .portable-home-priorities > .callout > .callout-title .callout-title-inner {
   display: none;
 }
 
@@ -701,7 +701,8 @@
 }
 
 .portable-home .portable-home-priorities .internal-embed :is(.markdown-embed-title, .markdown-embed-link, h2),
-.portable-home .portable-home-hidden-task {
+.portable-home .portable-home-hidden-task,
+.portable-home .portable-home-priorities .qh-completed-callout {
   display: none;
 }
 
