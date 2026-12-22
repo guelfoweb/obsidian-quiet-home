@@ -30,7 +30,7 @@ For updates, replace only those three files. Keep `data.json` to preserve your s
 
 ## 📌 Pin a note
 
-Open a note’s menu and choose **Pin to Quiet Home** for a button or **Pin with preview** for a card. You can also use the command palette. Quick Access holds up to six notes.
+Open a note’s menu and choose **Pin to Quiet Home** for a button or **Pin with preview** for a card. You can also use the command palette. Add as many shortcuts and pinned previews as you need.
 
 Tap a card to open the note. To remove it from Home, choose **Unpin from Quiet Home**. The note stays in your vault. Use **Undo** if you change your mind.
 
@@ -41,7 +41,7 @@ Select the gear on Home. Changes save automatically. Use the back arrow to retur
 ![Home settings with six options and automatic saving](screenshots/home-settings.png)
 
 - **General** — Set the title, startup behavior, and destination folder for new notes.
-- **Quick Access** — Tap a shortcut to edit its label, icon, color, or preview. Use **+ Add shortcut** to choose another note.
+- **Quick Access** — Tap a shortcut to edit its label, icon, color, or preview. Use **+ Add shortcut** to choose another note. Enable **Show more / Show less** to initially display six shortcuts.
 - **Next Actions** — Pick a checklist or heading. Checking off a task updates the original note. Enable **Move completed tasks** to move standalone checked tasks into a Completed callout and return them to their original heading when unchecked. Older tasks without an original heading stay in place.
 - **Recent Notes** — Show or hide your five most recently edited notes. Enable the **Bases** core plugin for this table.
 - **Folders** — Use the switches to hide folders. Tap a folder to change its icon or color.

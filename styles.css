@@ -744,3 +744,25 @@
     white-space: nowrap;
   }
 }
+
+.portable-home button.qh-show-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--size-4-1);
+  margin: var(--size-4-3) auto 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  min-block-size: 36px;
+}
+
+.portable-home button.qh-show-more:hover {
+  color: var(--text-accent);
+}
+
+.portable-home button.qh-show-more span {
+  display: inline-flex;
+  --icon-size: 14px;
+}

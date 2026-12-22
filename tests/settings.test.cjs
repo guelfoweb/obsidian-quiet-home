@@ -11,12 +11,12 @@ class File {
   constructor(name) { this.path = name; this.extension = "md"; }
 }
 const obsidian = {
-  Plugin: UI, Modal: UI, FuzzySuggestModal: UI, MarkdownRenderChild: UI, TFile: File,
+  Plugin: UI, Modal: UI, FuzzySuggestModal: UI, MarkdownRenderChild: UI, TFile: File, setIcon() {},
   Notice: class { constructor(message) { this.message = message; } }
 };
 const code = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
-const { Home, SettingsEditor, readSettings, addShortcut, restoreShortcut, moveCompleted } = vm.runInNewContext(
-  code + "\n;({ Home: module.exports, SettingsEditor, readSettings, addShortcut, restoreShortcut, moveCompleted })",
+const { Home, SettingsEditor, readSettings, addShortcut, restoreShortcut, moveCompleted, HomeBlock } = vm.runInNewContext(
+  code + "\n;({ Home: module.exports, SettingsEditor, readSettings, addShortcut, restoreShortcut, moveCompleted, HomeBlock })",
   { module: {}, require: id => { assert.equal(id, "obsidian"); return obsidian; },
     TextEncoder, TextDecoder, console: { warn() {} }, setTimeout, clearTimeout }
 );
@@ -57,7 +57,7 @@ test("a fresh vault gets settings on its first edit", async () => {
   editor.changed();
   await editor.flush();
   assert.equal(disk.data.openOnStartup, true);
-  assert.equal(disk.data.shortcuts.length, 6);
+  assert.equal(disk.data.shortcuts.length, 0);
   assert.equal(disk.writes, 1);
 });
 
@@ -155,32 +155,32 @@ test("moving shortcuts keeps the remote label, icon, preview and local color wit
   assert.equal(editor.draft.shortcuts[1].label, "External label");
 });
 
-test("pinning twice changes presentation in place, even when all six slots are used", async () => {
+test("pinning more than six notes keeps all shortcuts and their appearance", async () => {
   const { disk, plugin } = setup({ shortcuts: [{ path: "A.md", label: "Desk", color: "purple" }] });
   const files = "ABCDEFG".split("").map(name => new File(name + ".md"));
   plugin.note = path => files.find(file => file.path === path);
   await Promise.all(files.map(file => plugin.pinNote(file, "preview")));
-  assert.deepEqual(disk.data.shortcuts.map(item => item.path), files.slice(0, 6).map(file => file.path));
+  assert.deepEqual(disk.data.shortcuts.map(item => item.path), files.map(file => file.path));
   assert.equal(disk.data.shortcuts[0].preview, true);
   await plugin.pinNote(files[0], "shortcut");
   assert.equal(disk.data.shortcuts[0].preview, false);
   assert.equal(disk.data.shortcuts[0].color, "purple");
   assert.equal(disk.data.shortcuts[0].label, "Desk");
-  assert.equal(disk.writes, 7);
+  assert.equal(disk.writes, 8);
 });
 
-test("Undo keeps newer pins and refuses duplicates and full lists", () => {
+test("Undo restores removed shortcuts beyond the former limit and refuses duplicates", () => {
   const slots = readSettings({ shortcuts: [{ path: "A.md", color: "blue" }] }).shortcuts;
   const removed = { index: 0, item: slots[0] };
-  slots[0] = readSettings().shortcuts[0];
+  slots.splice(0, 1);
   addShortcut(slots, "B.md", false);
   assert.ok(restoreShortcut(slots, removed));
   assert.equal(slots[0].color, "blue");
   assert.equal(slots[1].path, "B.md");
   assert.equal(restoreShortcut(slots, removed), false);
   for (const name of ["C", "D", "E", "F"]) addShortcut(slots, name + ".md", false);
-  assert.equal(restoreShortcut(slots, { item: { path: "Extra.md" }, index: 0 }), false);
-  assert.equal(slots.length, 6);
+  assert.equal(restoreShortcut(slots, { item: { path: "Extra.md" }, index: 0 }), true);
+  assert.equal(slots.length, 7);
 });
 
 function checklistCache(text) {
@@ -217,4 +217,77 @@ test("nested, multiline, code and ambiguous-heading tasks are preserved", () => 
   assert.equal(move(text), text);
   const code = "## Work\n```\n- [x] Example\n```\n";
   assert.equal(moveCompleted(code, {headings: [{position:{start:{line:0}}}],listItems:[]}), code);
+});
+
+test("legacy slots migrate without losing their order or appearance", () => {
+  const settings = readSettings({ shortcuts: [
+    {path:"A.md", color:"blue"}, {}, {path:"B.md", preview:true}, {}, {}, {}
+  ] });
+  assert.equal(settings.shortcuts.length, 2);
+  assert.equal(settings.shortcuts[0].color, "blue");
+  assert.equal(settings.shortcuts[1].preview, true);
+  assert.equal(settings.compactShortcuts, false);
+});
+
+test("adding a seventh shortcut preserves a concurrent edit and the compact preference", async () => {
+  const { editor, disk } = setup({ shortcuts: "ABCDEF".split("").map(name => ({path:name+".md"})) });
+  addShortcut(editor.draft.shortcuts, "G.md", true);
+  editor.draft.compactShortcuts = true;
+  disk.data.shortcuts[0].label = "External label";
+  editor.changed();
+  assert.equal(await editor.flush(), true);
+  assert.equal(disk.data.shortcuts.length, 7);
+  assert.equal(disk.data.shortcuts[0].label, "External label");
+  assert.equal(disk.data.shortcuts[6].preview, true);
+  assert.equal(disk.data.compactShortcuts, true);
+});
+
+test("Show more expands all shortcuts and Show less collapses them again", () => {
+  class Element {
+    constructor(parent, options = {}) {
+      this.parent = parent;
+      this.children = [];
+      this.options = options;
+      this.events = {};
+    }
+    get childElementCount() { return this.children.length; }
+    empty() { this.children = []; }
+    createEl(tag, options) {
+      const child = new Element(this, options);
+      this.children.push(child);
+      return child;
+    }
+    createDiv(cls) { return this.createEl("div", { cls }); }
+    createSpan(options) { return this.createEl("span", options); }
+    remove() { this.parent.children = this.parent.children.filter(el => el !== this); }
+    addClass() {}
+    appendText() {}
+    addEventListener(event, callback) { this.events[event] = callback; }
+    querySelector(selector) { return this.children.find(el => "." + el.options.cls === selector); }
+    focus() {}
+  }
+  const shortcuts = Array.from({length: 12}, (_, i) => ({path: i + ".md", preview: i % 2 === 0}));
+  const block = Object.create(HomeBlock.prototype);
+  block.plugin = {
+    settings: { shortcuts, compactShortcuts: true },
+    note: path => ({path, basename: path})
+  };
+  block.source = "Home.md";
+  block.noteLink = parent => parent.createEl("a");
+  block.refreshPreview = () => {};
+  const root = new Element();
+  block.renderShortcuts(root);
+  const count = () => root.children.filter(el => el.options.cls !== "qh-show-more")
+    .reduce((n, el) => n + el.childElementCount, 0);
+  assert.equal(count(), 6);
+  assert.equal(root.querySelector(".qh-show-more").options.text, "Show more (6)");
+  root.querySelector(".qh-show-more").events.click();
+  assert.equal(count(), 12);
+  assert.equal(root.querySelector(".qh-show-more").options.text, "Show less");
+  root.querySelector(".qh-show-more").events.click();
+  assert.equal(count(), 6);
+  block.plugin.settings.compactShortcuts = false;
+  block.renderShortcuts(root);
+  assert.equal(count(), 12);
+  assert.equal(root.querySelector(".qh-show-more"), undefined);
 });

@@ -6,7 +6,7 @@ const {
 
 const BLOCK = "quiet-home";
 const DEFAULT_TITLE = "Quiet Home";
-const SHORTCUT_LIMIT = 6;
+const COLLAPSED_SHORTCUT_COUNT = 6;
 const calloutTypes = ["todo", "note", "info", "example", "tip"];
 const defaultIcons = { todo: "check-circle-2", note: "pencil", info: "info", example: "list", tip: "flame" };
 const folderTypes = new Map([
@@ -45,8 +45,7 @@ function readSettings(saved) {
     startupPath: asText(saved?.startupPath),
     captureFolder: asText(saved?.captureFolder),
     sectionOrder: [...new Set([...sectionOrder.filter(section => homeSections.has(section)), ...homeSections.keys()])],
-    shortcuts: Array.from({ length: SHORTCUT_LIMIT }, (_, index) => {
-      const shortcut = saved?.shortcuts?.[index];
+    shortcuts: (Array.isArray(saved?.shortcuts) ? saved.shortcuts : []).map(shortcut => {
       return {
         path: asText(shortcut?.path),
         icon: asText(shortcut?.icon).trim(),
@@ -54,7 +53,8 @@ function readSettings(saved) {
         color: colors.has(shortcut?.color) ? shortcut.color : "",
         preview: !!asText(shortcut?.path) && shortcut.preview === true
       };
-    }),
+    }).filter(shortcut => shortcut.path),
+    compactShortcuts: saved?.compactShortcuts === true,
     quickAccessEnabled: saved?.quickAccessEnabled !== false,
     priorities: {
       path: asText(priorities?.path),
@@ -110,7 +110,7 @@ function mergeSettings(base, mine, incoming, choices = []) {
   const result = {};
   for (const [key, label] of Object.entries({
     title: "Home title", captureFolder: "New note folder", sectionOrder: "Section order",
-    quickAccessEnabled: "Show Quick Access", recentNotesEnabled: "Show Recent Notes",
+    quickAccessEnabled: "Show Quick Access", compactShortcuts: "Show more control", recentNotesEnabled: "Show Recent Notes",
     foldersEnabled: "Show Folders"
   })) {
     result[key] = pick(label, base[key], mine[key], incoming[key]);
@@ -144,34 +144,35 @@ function mergeSettings(base, mine, incoming, choices = []) {
 // edited elsewhere stays attached to the right note.
 function mergeShortcuts(lists, pick) {
   const paths = lists.map(list => list.map(s => s.path));
-  const [before] = paths;
-  const moved = paths.slice(1).some(order => order.some((path, i) =>
-    path && path !== before[i] && before.includes(path)));
-  let order = before;
-  if (moved) {
-    const used = before.filter(Boolean);
-    const sorted = before.slice().sort();
-    if (new Set(used).size !== used.length || paths.some(p => !sameValue(p.slice().sort(), sorted))) {
-      // Reassigning or duplicating notes while reordering is ambiguous.
+  if (paths.some(order => new Set(order).size !== order.length)) {
+    return pick("Quick Access shortcuts", ...lists);
+  }
+  const maps = lists.map(list => new Map(list.map(item => [item.path, item])));
+  // A deletion on one device and an edit to that same shortcut on another
+  // require explicit review. Keep the existing whole-list conflict behavior.
+  for (const [path, original] of maps[0]) {
+    const local = maps[1].get(path);
+    const remote = maps[2].get(path);
+    if ((!local && remote && !sameValue(original, remote)) ||
+        (!remote && local && !sameValue(original, local))) {
       return pick("Quick Access shortcuts and order", ...lists);
     }
-    order = pick("Shortcut order", ...paths);
   }
-  const unused = lists.map(list => list.filter(s => !s.path));
-  return order.map((path, i) => {
-    const items = lists.map((list, source) => {
-      if (!moved) return list[i];
-      return path ? list.find(s => s.path === path) : unused[source].shift();
-    });
-    const name = "Shortcut " + (i + 1);
-    if (items.some(item => item.path !== path)) return pick(name, ...items);
-    return {
-      path,
-      label: pick(name + " label", ...items.map(item => item.label)),
-      icon: pick(name + " icon", ...items.map(item => item.icon)),
-      color: pick(name + " color", ...items.map(item => item.color)),
-      preview: pick(name + " preview", ...items.map(item => item.preview))
-    };
+  const order = pick("Shortcut order", ...paths);
+  return order.map(path => {
+    const items = maps.map(map => map.get(path));
+    const present = items.filter(Boolean);
+    if (present.length < 3) {
+      // The selected order already determined membership. Merge concurrent
+      // additions of the same note, or keep the surviving configured item.
+      if (present.length === 2 && !items[0]) return pick(path, ...items);
+      return items[1] || items[2] || items[0];
+    }
+    const result = { path };
+    for (const field of ["label", "icon", "color", "preview"]) {
+      result[field] = pick(path + " " + field, ...items.map(item => item[field]));
+    }
+    return result;
   });
 }
 
@@ -815,9 +816,19 @@ class HomeBlock extends MarkdownRenderChild {
   }
 
   renderShortcuts(container) {
+    this.previews = [];
+    container.empty();
+    const settings = this.plugin.settings;
+    const available = settings.shortcuts.filter(shortcut => {
+      const file = this.plugin.note(shortcut.path);
+      return file && file.path !== this.source;
+    });
+    const collapsible = settings.compactShortcuts && available.length > COLLAPSED_SHORTCUT_COUNT;
+    const visible = collapsible && !this.shortcutsExpanded
+      ? available.slice(0, COLLAPSED_SHORTCUT_COUNT) : available;
     const row = container.createDiv("portable-home-shortcuts");
     const grid = container.createDiv("portable-home-previews");
-    for (const shortcut of this.plugin.settings.shortcuts) {
+    for (const shortcut of visible) {
       const file = this.plugin.note(shortcut.path);
       if (!file || file.path === this.source) continue;
       const link = this.noteLink(shortcut.preview ? grid : row, file, "portable-home-shortcut");
@@ -830,6 +841,19 @@ class HomeBlock extends MarkdownRenderChild {
     if (!row.childElementCount) row.remove();
     if (this.previews.length > 4) grid.addClass("is-multirow");
     if (!grid.childElementCount) grid.remove();
+    if (collapsible) {
+      const label = this.shortcutsExpanded ? "Show less" : "Show more (" + (available.length - visible.length) + ")";
+      const button = container.createEl("button", {
+        cls: "qh-show-more", text: label,
+        attr: { type: "button", "aria-expanded": String(!!this.shortcutsExpanded) }
+      });
+      setIcon(button.createSpan({ attr: { "aria-hidden": "true" } }), this.shortcutsExpanded ? "chevron-up" : "chevron-down");
+      button.addEventListener("click", () => {
+        this.shortcutsExpanded = !this.shortcutsExpanded;
+        this.renderShortcuts(container);
+        container.querySelector(".qh-show-more")?.focus({ preventScroll: true });
+      });
+    }
   }
 
   refreshPreview(card) {
@@ -1327,16 +1351,13 @@ function addShortcut(shortcuts, path, preview) {
     existing.preview = preview;
     return existing;
   }
-  const slot = shortcuts.find(item => !item.path);
-  if (!slot) return null;
-  Object.assign(slot, emptyShortcut(), { path, preview });
-  return slot;
+  const shortcut = { ...emptyShortcut(), path, preview };
+  shortcuts.push(shortcut);
+  return shortcut;
 }
 
 function restoreShortcut(shortcuts, { item, index }) {
-  if (shortcuts.some(s => s.path === item.path) || shortcuts.every(s => s.path)) return false;
-  const empty = shortcuts[index].path ? shortcuts.findIndex(s => !s.path) : index;
-  shortcuts.splice(empty, 1);
+  if (shortcuts.some(s => s.path === item.path)) return false;
   shortcuts.splice(index, 0, item);
   return true;
 }
@@ -1723,7 +1744,6 @@ class HomeSettings extends Modal {
       this.removed = null;
       if (index === undefined) {
         const added = addShortcut(this.draft.shortcuts, file.path, false);
-        if (!added) return;
         this.editor.changed();
         this.openPage("shortcut", this.draft.shortcuts.indexOf(added));
       } else {
@@ -1741,6 +1761,8 @@ class HomeSettings extends Modal {
 
   drawShortcuts(panel) {
     this.toggle(panel, "Show on Home", this.draft, "quickAccessEnabled");
+    this.toggle(panel, "Show more / Show less", this.draft, "compactShortcuts");
+    panel.createDiv({ cls: "qh-help", text: "Initially show six shortcuts. Expand to see the rest." });
     const list = panel.createDiv("qh-list");
     const slots = this.draft.shortcuts;
     const entries = slots.filter(item => item.path);
@@ -1757,10 +1779,8 @@ class HomeSettings extends Modal {
         () => this.openPage("shortcut", slot), entry.color);
     });
     const actions = panel.createDiv("qh-add");
-    if (entries.length < SHORTCUT_LIMIT) {
-      actions.createEl("button", { text: "+ Add shortcut" }).onclick = () => this.chooseShortcut();
-    }
-    actions.createSpan({ text: entries.length + " of " + SHORTCUT_LIMIT + " shortcuts" });
+    actions.createEl("button", { text: "+ Add shortcut" }).onclick = () => this.chooseShortcut();
+    actions.createSpan({ text: entries.length + (entries.length === 1 ? " shortcut" : " shortcuts") });
   }
 
   appearance(panel, icon, color, setIconValue, setColor, shortcut = false) {
@@ -1797,7 +1817,7 @@ class HomeSettings extends Modal {
     preview();
     panel.createEl("button", { cls: "qh-remove", text: "Remove shortcut" }).onclick = () => {
       this.removed = { item: entry, index };
-      this.draft.shortcuts[index] = emptyShortcut();
+      this.draft.shortcuts.splice(index, 1);
       this.editor.changed();
       this.back();
     };
@@ -2055,7 +2075,7 @@ module.exports = class PortableHome extends Plugin {
   async pinNote(file, mode) {
     if (!this.canPin(file)) return;
     const path = file.path;
-    let removed, message;
+    let removed;
     const saved = await this.writeSettings(current => {
       if (this.note(path) !== file) return null;
       const next = readSettings(current);
@@ -2063,14 +2083,12 @@ module.exports = class PortableHome extends Plugin {
       if (mode === "remove") {
         if (index < 0) return null;
         removed = { item: next.shortcuts[index], index };
-        next.shortcuts[index] = emptyShortcut();
-      } else if (!addShortcut(next.shortcuts, path, mode === "preview")) {
-        message = "Quick Access is full. Remove one of the six shortcuts first.";
-        return null;
+        next.shortcuts.splice(index, 1);
+      } else {
+        addShortcut(next.shortcuts, path, mode === "preview");
       }
       return next;
     });
-    if (message) new Notice(message);
     if (!saved) return;
     if (!removed) {
       new Notice(this.settings.quickAccessEnabled ? "Pinned to Quiet Home." :
