@@ -700,7 +700,7 @@ class HomeBlock extends MarkdownRenderChild {
     const component = this.layout.addChild(new Component());
     this.prioritiesComponent = component;
     this.priorities.empty();
-    let body = "Choose a checklist in Home settings.";
+    let body = "Choose or create a checklist.";
     let heading = "";
     let hasChecklist = false;
     if (file && file.path !== this.source) {
@@ -720,6 +720,11 @@ class HomeBlock extends MarkdownRenderChild {
       const box = this.priorities.querySelector(".callout");
       const control = box?.querySelector(".callout-title");
       if (!control) return;
+      if (!file || file.path === this.source) {
+        const content = box.querySelector(".callout-content") || box.createDiv("callout-content");
+        const button = content.createEl("button", { text: "Set up checklist", attr: { type: "button" } });
+        component.registerDomEvent(button, "click", () => this.plugin.configure(this.source, "next-actions"));
+      }
       control.setAttrs({ role: "button", tabindex: "0", "aria-label": "Next Actions", title: "Next Actions" });
       const update = () => control.setAttribute("aria-expanded", String(!box.classList.contains("is-collapsed")));
       const observer = new MutationObserver(update);
@@ -1834,11 +1839,30 @@ class HomeSettings extends Modal {
       target.path = path;
       this.change();
     };
-    this.row(row, "list-checks", "Checklist", target.path || "Choose a note", () => {
+    this.row(row, "list-checks", "Checklist", target.path || "Choose existing note", () => {
       new NotePicker(this.plugin, this.source, file => choose(file.path)).open();
     });
     if (target.path) actionButton(row, "Clear checklist", "unlink", () => choose(""));
     const file = this.plugin.note(target.path);
+    if (!file) {
+      this.row(panel, "file-plus", "Create To Do note", "Choose folder", () => {
+        new CaptureFolderPicker(this.app, async path => {
+          if (this.closed || this.editor.review || this.creatingChecklist) return;
+          this.creatingChecklist = true;
+          const previousPath = this.draft.priorities.path;
+          try {
+            const created = await this.plugin.createChecklist(path);
+            if (!created || this.closed || this.editor.review ||
+                this.draft.priorities.path !== previousPath) return;
+            this.draft.priorities.path = created.path;
+            this.draft.priorities.heading = "🎯 Priorities";
+            this.change();
+          } finally {
+            this.creatingChecklist = false;
+          }
+        }).open();
+      });
+    }
     if (!file) return;
     const headings = [...new Set((this.app.metadataCache.getFileCache(file)?.headings ?? []).map(h => h.heading).filter(Boolean))];
     new Setting(panel).setName("Heading").addDropdown(menu => {
@@ -2313,6 +2337,35 @@ module.exports = class PortableHome extends Plugin {
     for (const block of this.blocks) block.updatePrivacy();
   }
 
+  async createChecklist(folderPath) {
+    const { vault } = this.app;
+    const folder = folderPath ? vault.getAbstractFileByPath(folderPath) : vault.getRoot();
+    if (!(folder instanceof TFolder)) {
+      new Notice("Choose an existing folder for the checklist.");
+      return null;
+    }
+    const path = (folderPath ? folder.path + "/" : "") + "To Do.md";
+    const template = [
+      "## 🎯 Priorities", "", "## 💼 Work", "", "## 🏠 Personal", "",
+      "> [!success]- Completed", "> %% quiet-home:auto-complete %%", ""
+    ].join("\n");
+    try {
+      if (vault.getAbstractFileByPath(path) ||
+          folder.children.some(file => file instanceof TFile &&
+            file.extension === "md" && file.basename.replace(/\s/g, "").toLowerCase() === "todo")) {
+        new Notice("A To Do note already exists in this folder. Choose it from Checklist.");
+        return null;
+      }
+      const file = await vault.create(path, template);
+      new Notice("To Do note created.");
+      return file;
+    } catch (error) {
+      new Notice("Could not create the To Do note. Check the destination folder.");
+      console.warn("Quiet Home could not create a checklist.", error);
+      return null;
+    }
+  }
+
   async captureNote(leaf) {
     if (this.capturing) return;
     this.capturing = true;
@@ -2360,13 +2413,14 @@ module.exports = class PortableHome extends Plugin {
       .sort((a, b) => folderRank(a) - folderRank(b) || alphabetical.compare(a.name, b.name));
   }
 
-  configure(source) {
+  configure(source, page) {
     if (this.settingsModal) return;
     if (!source) {
       const active = this.app.workspace.getActiveFile()?.path;
       source = [...this.blocks].find(block => block.source === active)?.source || this.settings.startupPath;
     }
     this.settingsModal = new HomeSettings(this, source);
+    if (page) this.settingsModal.stack.push({ id: page });
     this.settingsModal.open();
   }
 

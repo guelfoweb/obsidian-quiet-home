@@ -10,8 +10,11 @@ class UI {}
 class File {
   constructor(name) { this.path = name; this.extension = "md"; }
 }
+class Folder {
+  constructor(path) { this.path = path; this.children = []; }
+}
 const obsidian = {
-  Plugin: UI, Modal: UI, FuzzySuggestModal: UI, MarkdownRenderChild: UI, TFile: File, setIcon() {},
+  Plugin: UI, Modal: UI, FuzzySuggestModal: UI, MarkdownRenderChild: UI, TFile: File, TFolder: Folder, setIcon() {},
   Notice: class { constructor(message) { this.message = message; } }
 };
 const code = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
@@ -290,4 +293,40 @@ test("Show more expands all shortcuts and Show less collapses them again", () =>
   block.renderShortcuts(root);
   assert.equal(count(), 12);
   assert.equal(root.querySelector(".qh-show-more"), undefined);
+});
+
+test("create a To Do checklist in a chosen folder or at the vault root, without overwriting existing notes", async () => {
+  const { plugin } = setup();
+  const root = new Folder("/");
+  const tasks = new Folder("Projects/Tasks");
+  const files = new Map([[tasks.path, tasks]]);
+  const contents = new Map();
+  Object.assign(plugin.app.vault, {
+    getRoot: () => root,
+    getAbstractFileByPath: path => files.get(path),
+    create: async (path, text) => {
+      assert(!files.has(path));
+      const file = new File(path);
+      file.basename = path.split("/").at(-1).replace(/\.md$/, "");
+      files.set(path, file);
+      contents.set(path, text);
+      (path.includes("/") ? tasks : root).children.push(file);
+      return file;
+    }
+  });
+  const note = await plugin.createChecklist(tasks.path);
+  assert.equal(note.path, "Projects/Tasks/To Do.md");
+  assert.match(contents.get(note.path), /## 🎯 Priorities/);
+  assert.match(contents.get(note.path), /## 💼 Work/);
+  assert.match(contents.get(note.path), /## 🏠 Personal/);
+  assert.match(contents.get(note.path), /> %% quiet-home:auto-complete %%/);
+  assert.equal(await plugin.createChecklist(tasks.path), null);
+  const old = new File("ToDo.md");
+  old.basename = "ToDo";
+  root.children.push(old);
+  assert.equal(await plugin.createChecklist(""), null);
+  root.children.pop();
+  assert.equal((await plugin.createChecklist("")).path, "To Do.md");
+  assert.equal(await plugin.createChecklist("missing"), null);
+  assert.equal(contents.size, 2);
 });
