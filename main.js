@@ -645,7 +645,7 @@ function enablePinDrag(container, groups, save) {
   let drag, suppressClick = false;
   function clear() {
     if (!drag) return;
-    clearTimeout(drag.timer);
+    container.win.clearTimeout(drag.timer);
     drag.node.classList.remove("qh-moving");
     drag.target?.classList.remove("qh-before", "qh-after");
     drag = null;
@@ -656,7 +656,7 @@ function enablePinDrag(container, groups, save) {
     const group = groups.find(entries => entries.length > 1 && entries.some(e => e.node === node));
     if (!group) return;
     drag = { node, group, x, y, touch, from: group.findIndex(e => e.node === node) };
-    if (touch) drag.timer = setTimeout(() => {
+    if (touch) drag.timer = container.win.setTimeout(() => {
       drag.active = true;
       node.classList.add("qh-moving");
     }, 420);
@@ -693,7 +693,7 @@ function enablePinDrag(container, groups, save) {
     if (!active) return;
     if (event.cancelable) event.preventDefault();
     suppressClick = true;
-    setTimeout(() => { suppressClick = false; }, 400);
+    container.win.setTimeout(() => { suppressClick = false; }, 400);
     if (target && from !== to) save(group.map(entry => entry.path), from, to);
   }
   const item = e => e.target.closest(".portable-home-shortcut");
@@ -1606,7 +1606,8 @@ function restoreShortcut(shortcuts, { item, index }) {
 // Keep the user's editing baseline separate from the plugin's live settings.
 // A disk write may finish while another edit is already on screen.
 class SettingsEditor {
-  constructor(plugin, update) {
+  constructor(plugin, update, win = window) {
+    this.win = win;
     this.plugin = plugin;
     this.update = update;
     this.base = readSettings(plugin.settings);
@@ -1614,15 +1615,15 @@ class SettingsEditor {
   }
 
   changed(text = false) {
-    clearTimeout(this.timer);
+    this.win.clearTimeout(this.timer);
     this.dirty = true;
     this.update("Saving…");
-    if (text) this.timer = setTimeout(() => void this.flush(), 500);
+    if (text) this.timer = this.win.setTimeout(() => void this.flush(), 500);
     else void this.flush();
   }
 
   flush() {
-    clearTimeout(this.timer);
+    this.win.clearTimeout(this.timer);
     if (this.review) return Promise.resolve(false);
     if (!this.dirty) return this.pending || Promise.resolve(true);
     this.requested = true;
@@ -1747,7 +1748,7 @@ function reorderHandle(row, label, index, length, move) {
   handle.addEventListener("lostpointercapture", () => {
     rows?.forEach(el => el.removeClass("qh-dragging", "qh-drop-before", "qh-drop-after"));
     rows = null;
-    setTimeout(() => { dragged = false; }, 0);
+    handle.win.setTimeout(() => { dragged = false; }, 0);
   });
 }
 
@@ -1773,6 +1774,7 @@ class HomeSettings extends Modal {
   get page() { return this.stack.at(-1); }
 
   onOpen() {
+    this.editor.win = this.contentEl.win;
     this.modalEl.addClass("portable-home-settings");
     this.onHide = () => {
       if (this.contentEl.doc.hidden) void this.editor.flush();
@@ -1812,7 +1814,7 @@ class HomeSettings extends Modal {
   onClose() {
     this.closed = true;
     this.contentEl.doc.removeEventListener("visibilitychange", this.onHide);
-    clearTimeout(this.editor.timer);
+    this.editor.win.clearTimeout(this.editor.timer);
     this.preview = null;
     if (this.plugin.settingsModal === this) this.plugin.settingsModal = null;
     this.contentEl.empty();
@@ -2214,7 +2216,7 @@ module.exports = class PortableHome extends Plugin {
       this.disposed = true;
       this.settingsModal?.close();
       this.secretModal?.close();
-      clearTimeout(this.completedTimer);
+      window.clearTimeout(this.completedTimer);
     });
     await this.reloadSettings();
     this.unlocked = new UnlockedNotes(this);
@@ -2297,8 +2299,8 @@ module.exports = class PortableHome extends Plugin {
 
   scheduleCompleted(file, data, cache) {
     if (!this.canMoveCompleted(file)) return;
-    clearTimeout(this.completedTimer);
-    this.completedTimer = setTimeout(() => void this.updateCompleted(file, data, cache), 400);
+    window.clearTimeout(this.completedTimer);
+    this.completedTimer = window.setTimeout(() => void this.updateCompleted(file, data, cache), 400);
   }
 
   async updateCompleted(file, indexedText, indexedCache) {

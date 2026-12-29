@@ -22,7 +22,7 @@ const code = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
 const { Home, SettingsEditor, readSettings, addShortcut, restoreShortcut, moveCompleted, HomeBlock, reorderPins, folderGroups, settingsAfterRename, UnlockedNotes, parseSettings, readSecret, sealNote, secretKey, readCleartext, sealWithKey } = vm.runInNewContext(
   code + "\n;({ Home: module.exports, SettingsEditor, readSettings, addShortcut, restoreShortcut, moveCompleted, HomeBlock, reorderPins, folderGroups, settingsAfterRename, UnlockedNotes, parseSettings, readSecret, sealNote, secretKey, readCleartext, sealWithKey })",
   { module: {}, require: id => { assert.equal(id, "obsidian"); return obsidian; },
-    TextEncoder, TextDecoder, Blob, btoa, atob, crypto: webcrypto, console: { warn() {} }, setTimeout, clearTimeout }
+    TextEncoder, TextDecoder, Blob, btoa, atob, crypto: webcrypto, console: { warn() {} }, window: { setTimeout, clearTimeout }, setTimeout, clearTimeout }
 );
 
 function setup(data = { title: "Desk" }) {
