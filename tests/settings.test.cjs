@@ -19,8 +19,8 @@ const obsidian = {
   Notice: class { constructor(message) { this.message = message; } }
 };
 const code = fs.readFileSync(path.join(__dirname, "..", "main.js"), "utf8");
-const { Home, SettingsEditor, readSettings, addShortcut, restoreShortcut, moveCompleted, HomeBlock, UnlockedNotes, parseSettings, readSecret, sealNote, secretKey, readCleartext, sealWithKey } = vm.runInNewContext(
-  code + "\n;({ Home: module.exports, SettingsEditor, readSettings, addShortcut, restoreShortcut, moveCompleted, HomeBlock, UnlockedNotes, parseSettings, readSecret, sealNote, secretKey, readCleartext, sealWithKey })",
+const { Home, SettingsEditor, readSettings, addShortcut, restoreShortcut, moveCompleted, HomeBlock, reorderPins, folderGroups, settingsAfterRename, UnlockedNotes, parseSettings, readSecret, sealNote, secretKey, readCleartext, sealWithKey } = vm.runInNewContext(
+  code + "\n;({ Home: module.exports, SettingsEditor, readSettings, addShortcut, restoreShortcut, moveCompleted, HomeBlock, reorderPins, folderGroups, settingsAfterRename, UnlockedNotes, parseSettings, readSecret, sealNote, secretKey, readCleartext, sealWithKey })",
   { module: {}, require: id => { assert.equal(id, "obsidian"); return obsidian; },
     TextEncoder, TextDecoder, Blob, btoa, atob, crypto: webcrypto, console: { warn() {} }, setTimeout, clearTimeout }
 );
@@ -267,6 +267,7 @@ test("Show more expands all shortcuts and Show less collapses them again", () =>
     addClass() {}
     appendText() {}
     addEventListener(event, callback) { this.events[event] = callback; }
+    removeEventListener(event, callback) { if (this.events[event] === callback) delete this.events[event]; }
     querySelector(selector) { return this.children.find(el => "." + el.options.cls === selector); }
     focus() {}
   }
@@ -397,4 +398,56 @@ test("secret note encryption round-trips Unicode and preserves the existing form
   const wrongKey = await secretKey("Different synthetic password", sealed.salt);
   await assert.rejects(readCleartext(sealed, wrongKey));
   assert.throws(() => readSecret("invalid"));
+});
+
+test("pins only reorder visible members of their own group, with concurrent labels intact", async () => {
+  const {plugin, disk} = setup({shortcuts:[
+    {path:"A.md"}, {path:"Card.md", preview:true}, {path:"Work"}, {path:"Work/Docs"},
+    {path:"Cover.md",preview:true}, {path:"Hidden.md"}
+  ]});
+  disk.data.shortcuts[2].label = "External";
+  await plugin.writeSettings(current => reorderPins(current, ["A.md", "Work", "Work/Docs"], 2, 0));
+  assert.deepEqual(disk.data.shortcuts.map(item => item.path),
+    ["Work/Docs","Card.md","A.md","Work","Cover.md","Hidden.md"]);
+  await plugin.writeSettings(current => reorderPins(current, ["Card.md","Cover.md"], 0, 1));
+  assert.deepEqual(disk.data.shortcuts.map(item => item.path),
+    ["Work/Docs","Cover.md","A.md","Work","Card.md","Hidden.md"]);
+  assert.equal(disk.data.shortcuts[3].label,"External");
+  assert.equal(disk.writes,2);
+  assert.equal(reorderPins(plugin.settings, ["A.md","Work","Work/Docs"], 0, 1),null);
+  assert.equal(reorderPins(plugin.settings, ["Work","A.md"], 0, 3),null);
+});
+
+test("folder pins use relative subfolder groups and survive a parent rename", () => {
+  const root = new Folder("/");
+  const folder = new Folder("Work/Project");
+  const sub = new Folder("Work/Project/Docs");
+  const other = new Folder("Work/Project/Docs/Research");
+  const note = name => Object.assign(new File(name+".md"), {name:name+".md",basename:name.split("/").pop()});
+  folder.children.push(note("Work/Project/Home"), note("Work/Project/Plan"), Object.assign(sub,{name:"Docs"}));
+  sub.children.push(note("Work/Project/Docs/Brief"),Object.assign(other,{name:"Research"}));
+  other.children.push(note("Work/Project/Docs/Research/Ideas"));
+  const groups = folderGroups(folder,root,"Work/Project/Home.md");
+  assert.deepEqual(Array.from(groups,g=>g.label),["Docs","Docs/Research","General"]);
+  assert.equal(groups[2].notes.length,1);
+  const draft = readSettings({shortcuts:[{path:folder.path,label:"Project"},{path:sub.path},{path:"Workshops"}]});
+  const renamed = settingsAfterRename(draft,"Work","Office");
+  assert.deepEqual(Array.from(renamed.shortcuts,item=>item.path),["Office/Project","Office/Project/Docs","Workshops"]);
+  assert.equal(renamed.shortcuts[0].label,"Project");
+});
+
+test("folder pinning rejects the vault root, hidden paths, and duplicate previews", async () => {
+  const {plugin,disk}=setup();
+  const root=new Folder("/");
+  const visible=new Folder("Notes/Subfolder");
+  const hidden=new Folder("Notes/.private");
+  const folders=[root, visible, hidden];
+  plugin.app.vault.getRoot=()=>root;
+  plugin.app.vault.getAbstractFileByPath=path=>folders.find(folder=>folder.path===path);
+  for (const f of folders) await plugin.pinNote(f,"shortcut");
+  await plugin.pinNote(visible,"preview");
+  await plugin.pinNote(visible,"shortcut");
+  assert.equal(disk.data.shortcuts.length,1);
+  assert.equal(disk.data.shortcuts[0].path,visible.path);
+  assert.equal(disk.data.shortcuts[0].preview,false);
 });

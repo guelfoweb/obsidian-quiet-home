@@ -155,7 +155,7 @@
   gap: var(--size-2-2) var(--size-4-2);
 }
 
-.portable-home a.portable-home-shortcut {
+.portable-home :is(a, button.qh-folder-pin).portable-home-shortcut {
   display: inline-flex;
   align-items: center;
   gap: var(--size-4-1);
@@ -172,7 +172,7 @@
   overflow-wrap: anywhere;
 }
 
-.portable-home a.portable-home-shortcut:is(:hover, :focus-visible) {
+.portable-home :is(a, button.qh-folder-pin).portable-home-shortcut:is(:hover, :focus-visible) {
   background: var(--background-modifier-hover);
   color: var(--text-accent);
 }
@@ -183,12 +183,12 @@
   color: var(--text-accent);
 }
 
-.portable-home a.portable-home-shortcut.portable-home-custom-color {
+.portable-home :is(a, button.qh-folder-pin).portable-home-shortcut.portable-home-custom-color {
   background: color-mix(in srgb, var(--portable-home-color) 12%, var(--background-secondary));
   border-color: color-mix(in srgb, var(--portable-home-color) 30%, var(--background-modifier-border));
 }
 
-.portable-home a.portable-home-shortcut.portable-home-custom-color:is(:hover, :focus-visible) {
+.portable-home :is(a, button.qh-folder-pin).portable-home-shortcut.portable-home-custom-color:is(:hover, :focus-visible) {
   background: color-mix(in srgb, var(--portable-home-color) 22%, var(--background-secondary));
   color: var(--text-normal);
 }
@@ -727,7 +727,7 @@
     min-block-size: 36px;
   }
 
-  .portable-home a.portable-home-shortcut {
+  .portable-home :is(a, button.qh-folder-pin).portable-home-shortcut {
     min-block-size: 42px;
   }
 
@@ -766,4 +766,54 @@
 .portable-home button.qh-show-more span {
   display: inline-flex;
   --icon-size: 14px;
+}
+
+.portable-home button.qh-folder-pin {
+  block-size: auto;
+  box-shadow: none;
+  white-space: normal;
+  text-align: start;
+}
+
+.portable-home .qh-pin-arrow {
+  display: inline-flex;
+  color: var(--text-muted);
+  --icon-size: 14px;
+}
+
+.portable-home .qh-pin-notes:not([hidden]) {
+  margin-block: var(--size-4-3);
+  padding: var(--size-4-1) var(--size-4-4) var(--size-4-2);
+  background: var(--background-secondary);
+  border-radius: var(--radius-m);
+  max-block-size: 40vh;
+  overflow-y: auto;
+}
+
+.portable-home .qh-pin-notes[hidden] {
+  display: none;
+}
+
+.portable-home .qh-pin-notes li {
+  padding-block: var(--size-2-1);
+}
+
+.portable-home [data-section="quick-access"] .portable-home-shortcut {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  position: relative;
+}
+
+.portable-home .portable-home-shortcut.qh-moving {
+  opacity: 0.55;
+  cursor: grabbing;
+}
+
+.portable-home .portable-home-shortcut.qh-before {
+  box-shadow: -4px 0 var(--interactive-accent);
+}
+
+.portable-home .portable-home-shortcut.qh-after {
+  box-shadow: 4px 0 var(--interactive-accent);
 }

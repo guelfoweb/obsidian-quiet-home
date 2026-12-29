@@ -622,6 +622,132 @@ function folderType(folder) {
     ?? calloutTypes[(folder?.name.codePointAt(0) ?? 0) % calloutTypes.length];
 }
 
+// Reorder just the visible slots of one group. Hidden pins and the other
+// group retain their positions, even when the dashboard is collapsed.
+function reorderPins(settings, paths, from, to) {
+  const members = new Set(paths);
+  const items = settings.shortcuts.filter(item => members.has(item.path));
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from === to ||
+      from < 0 || to < 0 || from >= paths.length || to >= paths.length ||
+      !sameValue(items.map(item => item.path), paths)) return null;
+  items.splice(to, 0, items.splice(from, 1)[0]);
+  let index = 0;
+  return { ...settings, shortcuts: settings.shortcuts.map(item =>
+    members.has(item.path) ? items[index++] : item) };
+}
+
+function enablePinDrag(container, groups, save) {
+  const cleanups = [];
+  function listen(type, handler, options) {
+    container.addEventListener(type, handler, options);
+    cleanups.push(() => container.removeEventListener(type, handler, options));
+  }
+  let drag, suppressClick = false;
+  function clear() {
+    if (!drag) return;
+    clearTimeout(drag.timer);
+    drag.node.classList.remove("qh-moving");
+    drag.target?.classList.remove("qh-before", "qh-after");
+    drag = null;
+  }
+  function begin(node, x, y, touch) {
+    clear();
+    suppressClick = false;
+    const group = groups.find(entries => entries.length > 1 && entries.some(e => e.node === node));
+    if (!group) return;
+    drag = { node, group, x, y, touch, from: group.findIndex(e => e.node === node) };
+    if (touch) drag.timer = setTimeout(() => {
+      drag.active = true;
+      node.classList.add("qh-moving");
+    }, 420);
+  }
+  function move(x, y, event) {
+    if (!drag) return;
+    if (!drag.active) {
+      if (Math.hypot(x - drag.x, y - drag.y) < 7) return;
+      if (drag.touch) return clear();
+      drag.active = true;
+      drag.node.classList.add("qh-moving");
+    }
+    if (event.cancelable) event.preventDefault();
+    drag.target?.classList.remove("qh-before", "qh-after");
+    drag.target = null;
+    const rect = drag.node.parentElement.getBoundingClientRect();
+    if (x < rect.left - 12 || x > rect.right + 12 || y < rect.top - 12 || y > rect.bottom + 12) return;
+    let distance = Infinity;
+    drag.group.forEach(({ node }, i) => {
+      const r = node.getBoundingClientRect();
+      const d = Math.hypot(Math.max(r.left - x, 0, x - r.right), Math.max(r.top - y, 0, y - r.bottom));
+      if (d < distance) {
+        distance = d;
+        drag.target = node;
+        drag.to = i;
+      }
+    });
+    if (drag.target !== drag.node) drag.target.classList.add(drag.to < drag.from ? "qh-before" : "qh-after");
+  }
+  function finish(event) {
+    if (!drag) return;
+    const { active, group, from, to, target } = drag;
+    clear();
+    if (!active) return;
+    if (event.cancelable) event.preventDefault();
+    suppressClick = true;
+    setTimeout(() => { suppressClick = false; }, 400);
+    if (target && from !== to) save(group.map(entry => entry.path), from, to);
+  }
+  const item = e => e.target.closest(".portable-home-shortcut");
+  listen("pointerdown", e => {
+    if (e.pointerType === "touch" || !e.isPrimary || e.button !== 0 || e.ctrlKey || e.metaKey) return;
+    const node = item(e);
+    if (!node) return;
+    begin(node, e.clientX, e.clientY, false);
+    if (drag) node.setPointerCapture(e.pointerId);
+  });
+  listen("dragstart", e => { if (drag) e.preventDefault(); });
+  listen("pointermove", e => {
+    if (drag && !drag.touch && e.isPrimary) move(e.clientX, e.clientY, e);
+  });
+  listen("pointerup", e => { if (drag && !drag.touch && e.isPrimary) finish(e); });
+  listen("pointercancel", () => { if (drag && !drag.touch) clear(); });
+  listen("lostpointercapture", () => { if (drag && !drag.touch) clear(); });
+  listen("touchstart", e => {
+    if (e.touches.length !== 1) return clear();
+    const t = e.touches[0];
+    begin(item(e), t.clientX, t.clientY, true);
+  }, { passive: true });
+  listen("touchmove", e => {
+    if (drag?.touch && e.touches.length === 1) move(e.touches[0].clientX, e.touches[0].clientY, e);
+  }, { passive: false });
+  listen("touchend", e => { if (drag?.touch) finish(e); }, { passive: false });
+  listen("touchcancel", clear);
+  listen("contextmenu", e => { if (drag?.active) e.preventDefault(); }, true);
+  listen("click", e => {
+    if (suppressClick && e.detail) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  }, true);
+  listen("keydown", e => {
+    if (e.key === "Escape" && drag) {
+      suppressClick = true;
+      return clear();
+    }
+    if (!e.altKey || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+    const group = groups.find(entries => entries.some(entry => entry.node === item(e)));
+    if (!group) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const from = group.findIndex(entry => entry.node === item(e));
+    const to = from + (e.key === "ArrowLeft" ? -1 : 1);
+    if (to >= 0 && to < group.length) save(group.map(entry => entry.path), from, to);
+  });
+  return () => {
+    clear();
+    for (const remove of cleanups) remove();
+  };
+}
+
 class HomeBlock extends MarkdownRenderChild {
   constructor(plugin, element, source) {
     super(element);
@@ -651,6 +777,9 @@ class HomeBlock extends MarkdownRenderChild {
   }
 
   onunload() {
+    this.cancelPinDrag?.();
+    this.cancelPinDrag = null;
+    this.quickContainer = null;
     this.cancelFolderFrame();
     this.plugin.blocks.delete(this);
     this.setTitleHost(null);
@@ -671,6 +800,9 @@ class HomeBlock extends MarkdownRenderChild {
   }
 
   reset() {
+    this.cancelPinDrag?.();
+    this.cancelPinDrag = null;
+    this.quickContainer = null;
     this.cancelFolderFrame();
     this.previews = [];
     if (this.layout) this.removeChild(this.layout);
@@ -852,28 +984,71 @@ class HomeBlock extends MarkdownRenderChild {
   }
 
   renderShortcuts(container) {
+    this.cancelPinDrag?.();
+    this.quickContainer = container;
     this.previews = [];
     container.empty();
     const settings = this.plugin.settings;
     const available = settings.shortcuts.filter(shortcut => {
       const file = this.plugin.note(shortcut.path);
-      return file && file.path !== this.source;
+      return file ? file.path !== this.source : !!this.plugin.pinFolder(shortcut.path);
     });
     const collapsible = settings.compactShortcuts && available.length > COLLAPSED_SHORTCUT_COUNT;
     const visible = collapsible && !this.shortcutsExpanded
       ? available.slice(0, COLLAPSED_SHORTCUT_COUNT) : available;
+    const buttons = [], cards = [];
     const row = container.createDiv("portable-home-shortcuts");
     const grid = container.createDiv("portable-home-previews");
     for (const shortcut of visible) {
       const file = this.plugin.note(shortcut.path);
-      if (!file || file.path === this.source) continue;
+      if (!file) {
+        const folder = this.plugin.pinFolder(shortcut.path);
+        if (!folder) continue;
+        const button = row.createEl("button", {
+          cls: "portable-home-shortcut qh-folder-pin", attr: { type: "button", title: folder.path }
+        });
+        applyColor(button, shortcut.color);
+        glyph(button, shortcut.icon || "folder", "portable-home-shortcut-icon");
+        button.createSpan({ text: shortcut.label || folder.name });
+        const arrow = button.createSpan("qh-pin-arrow");
+        buttons.push({ node: button, path: folder.path, folder, arrow });
+        continue;
+      }
       const link = this.noteLink(shortcut.preview ? grid : row, file, "portable-home-shortcut");
+      (shortcut.preview ? cards : buttons).push({ node: link, path: file.path });
       const card = renderShortcut(link, shortcut, file);
       if (card) {
         this.previews.push(card);
         void this.refreshPreview(card);
       }
     }
+    const folders = buttons.filter(entry => entry.folder);
+    if (folders.length) {
+      const panel = container.createDiv("qh-pin-notes");
+      row.after(panel);
+      const expand = path => {
+        const active = folders.find(entry => entry.path === path);
+        this.openPin = active?.path;
+        for (const entry of folders) {
+          entry.node.setAttribute("aria-expanded", String(entry === active));
+          setIcon(entry.arrow, entry === active ? "chevron-up" : "chevron-down");
+        }
+        panel.hidden = !active;
+        panel.empty();
+        if (active) this.renderFolderNotes(panel, active.folder);
+      };
+      for (const entry of folders) {
+        entry.node.addEventListener("click", () => expand(this.openPin === entry.path ? null : entry.path));
+      }
+      expand(this.openPin);
+    } else this.openPin = null;
+    this.cancelPinDrag = enablePinDrag(container, [buttons, cards], (paths, from, to) => {
+      void this.plugin.writeSettings(current => {
+        const reordered = reorderPins(current, paths, from, to);
+        if (!reordered) new Notice("Quick Access changed. Try moving the pin again.");
+        return reordered;
+      });
+    });
     if (!row.childElementCount) row.remove();
     if (this.previews.length > 4) grid.addClass("is-multirow");
     if (!grid.childElementCount) grid.remove();
@@ -1350,14 +1525,15 @@ class NotePicker extends FuzzySuggestModal {
 }
 
 class CaptureFolderPicker extends FuzzySuggestModal {
-  constructor(app, onPick) {
+  constructor(app, onPick, pin = false) {
     super(app);
     this.root = app.vault.getRoot();
     const folders = app.vault.getAllLoadedFiles().filter(entry =>
       entry instanceof TFolder && entry !== this.root && !entry.path.split("/").some(part => part.startsWith(".")));
-    this.folders = [this.root, ...folders.sort((a, b) => alphabetical.compare(a.path, b.path))];
+    this.folders = folders.sort((a, b) => alphabetical.compare(a.path, b.path));
+    if (!pin) this.folders.unshift(this.root);
     this.onPick = onPick;
-    this.setPlaceholder("Search destination folders…");
+    this.setPlaceholder(pin ? "Choose a folder to pin…" : "Search destination folders…");
   }
   getItems() { return this.folders; }
   getItemText(folder) { return folder === this.root ? "Vault root" : folder.path; }
@@ -1800,6 +1976,29 @@ class HomeSettings extends Modal {
     });
   }
 
+  choosePinnedFolder(index) {
+    const picker = new CaptureFolderPicker(this.app, path => {
+      if (this.closed || this.editor.review || !this.plugin.pinFolder(path)) return;
+      if (this.draft.shortcuts.some((item, i) => i !== index && item.path === path)) {
+        new Notice("This folder is already in Quick Access.");
+        return;
+      }
+      this.removed = null;
+      if (index === undefined) {
+        addShortcut(this.draft.shortcuts, path, false);
+        this.editor.changed();
+        this.openPage("shortcut", this.draft.shortcuts.length - 1);
+      } else {
+        this.draft.shortcuts[index].path = path;
+        this.change();
+      }
+    }, true);
+    const used = new Set(this.draft.shortcuts.filter((_, i) => i !== index).map(item => item.path));
+    picker.folders = picker.folders.filter(folder => !used.has(folder.path));
+    if (!picker.folders.length) return void new Notice("No more folders to pin.");
+    picker.open();
+  }
+
   chooseShortcut(index) {
     const picker = new NotePicker(this.plugin, this.source, file => {
       if (this.draft.shortcuts.some((item, i) => i !== index && item.path === file.path)) {
@@ -1828,23 +2027,21 @@ class HomeSettings extends Modal {
     this.toggle(panel, "Show on Home", this.draft, "quickAccessEnabled");
     this.toggle(panel, "Show more / Show less", this.draft, "compactShortcuts");
     panel.createDiv({ cls: "qh-help", text: "Initially show six shortcuts. Expand to see the rest." });
+    panel.createDiv({ cls: "qh-help", text: "Drag pins on Home or hold on touchscreens. Buttons and preview cards move separately." });
     const list = panel.createDiv("qh-list");
-    const slots = this.draft.shortcuts;
-    const entries = slots.filter(item => item.path);
+    const entries = this.draft.shortcuts;
     entries.forEach((entry, index) => {
       const row = list.createDiv("qh-item");
       const file = this.plugin.note(entry.path);
-      const title = entry.label || file?.basename || entry.path;
-      const slot = slots.indexOf(entry);
-      this.reorder(row, title, index, entries, () => {
-        let next = 0;
-        this.draft.shortcuts = slots.map(item => item.path ? entries[next++] : item);
-      });
-      this.row(row, entry.icon || "file-text", title, !file ? "Missing" : entry.preview ? "Preview" : "",
-        () => this.openPage("shortcut", slot), entry.color);
+      const folder = file ? null : this.plugin.pinFolder(entry.path);
+      const title = entry.label || file?.basename || folder?.name || entry.path;
+      this.reorder(row, title, index, entries);
+      this.row(row, entry.icon || (folder ? "folder" : "file-text"), title, folder ? "Folder" : !file ? "Missing" : entry.preview ? "Preview" : "",
+        () => this.openPage("shortcut", index), entry.color);
     });
     const actions = panel.createDiv("qh-add");
     actions.createEl("button", { text: "+ Add shortcut" }).onclick = () => this.chooseShortcut();
+    actions.createEl("button", { text: "+ Add folder" }).onclick = () => this.choosePinnedFolder();
     actions.createSpan({ text: entries.length + (entries.length === 1 ? " shortcut" : " shortcuts") });
   }
 
@@ -1862,11 +2059,13 @@ class HomeSettings extends Modal {
   drawShortcut(panel, index) {
     const entry = this.draft.shortcuts[index];
     const file = this.plugin.note(entry.path);
-    this.row(panel, "file-text", "Note", entry.path, () => this.chooseShortcut(index));
-    this.text(panel, "Label", entry, "label", file?.basename || "Note title", () => preview());
+    const folder = file ? null : this.plugin.pinFolder(entry.path);
+    if (folder) this.row(panel, "folder", "Folder", entry.path, () => this.choosePinnedFolder(index));
+    else this.row(panel, "file-text", "Note", entry.path, () => this.chooseShortcut(index));
+    this.text(panel, "Label", entry, "label", folder?.name || file?.basename || "Note title", () => preview());
     this.appearance(panel, entry.icon, entry.color, icon => { entry.icon = icon; },
       color => { entry.color = color; }, true);
-    this.toggle(panel, "Pin with preview", entry, "preview", () => preview());
+    if (!folder) this.toggle(panel, "Pin with preview", entry, "preview", () => preview());
     const sample = panel.createDiv("qh-sample portable-home");
     const preview = () => {
       sample.empty();
@@ -2054,6 +2253,10 @@ module.exports = class PortableHome extends Plugin {
       workspace.onLayoutReady(() => { void this.openStartupHome(); });
     }
     const refresh = (file, oldPath) => {
+      for (const block of this.blocks) {
+        if (block.openPin && [oldPath, file.path].some(path => path?.startsWith(block.openPin + "/")) &&
+            block.quickContainer?.isConnected) block.renderShortcuts(block.quickContainer);
+      }
       const configured = [...this.settings.shortcuts, this.settings.priorities]
         .some(entry => entry.path === file.path || entry.path.startsWith(`${file.path}/`));
       if (configured) {
@@ -2076,6 +2279,9 @@ module.exports = class PortableHome extends Plugin {
       for (const block of this.blocks) {
         if (block.openFolders.delete(oldPath)) block.openFolders.add(newPath);
         if (block.source === oldPath) block.source = newPath;
+        if (block.openPin === oldPath || block.openPin?.startsWith(oldPath + "/")) {
+          block.openPin = newPath + block.openPin.slice(oldPath.length);
+        }
       }
       void this.writeSettings(current => settingsAfterRename(current, oldPath, newPath))
         .then(saved => { if (!saved) refresh(file, oldPath); });
@@ -2121,6 +2327,12 @@ module.exports = class PortableHome extends Plugin {
     }
   }
 
+  pinFolder(path) {
+    const folder = path && this.app.vault.getAbstractFileByPath(path);
+    return folder instanceof TFolder && folder !== this.app.vault.getRoot() &&
+      !folder.path.split("/").some(part => part.startsWith(".")) ? folder : null;
+  }
+
   canPin(file) {
     return file instanceof TFile && file.extension === "md" &&
       ![...this.blocks].some(block => block.source === file.path);
@@ -2140,6 +2352,13 @@ module.exports = class PortableHome extends Plugin {
       return !current || current.preview;
     };
     this.registerEvent(workspace.on("file-menu", (menu, file) => {
+      if (file instanceof TFolder && this.pinFolder(file.path)) {
+        const pinned = this.settings.shortcuts.some(item => item.path === file.path);
+        menu.addItem(item => item.setIcon(pinned ? "pin-off" : "pin")
+          .setTitle(pinned ? "Unpin from Quiet Home" : "Pin to Quiet Home")
+          .onClick(() => void this.pinNote(file, pinned ? "remove" : "shortcut")));
+        return;
+      }
       if (!this.canPin(file)) return;
       for (const action of actions) {
         if (!available(action, file)) continue;
@@ -2162,11 +2381,13 @@ module.exports = class PortableHome extends Plugin {
   }
 
   async pinNote(file, mode) {
-    if (!this.canPin(file)) return;
+    const folder = file instanceof TFolder;
+    const valid = () => folder ? this.pinFolder(file.path) === file : this.canPin(file) && this.note(file.path) === file;
+    if (!valid() || (folder && mode === "preview")) return;
     const path = file.path;
     let removed;
     const saved = await this.writeSettings(current => {
-      if (this.note(path) !== file) return null;
+      if (path !== file.path || !valid()) return null;
       const next = readSettings(current);
       const index = next.shortcuts.findIndex(entry => entry.path === path);
       if (mode === "remove") {
@@ -2193,7 +2414,7 @@ module.exports = class PortableHome extends Plugin {
       void this.writeSettings(current => {
         const next = readSettings(current);
         removed.item.path = file.path;
-        if (!this.canPin(file) || this.note(file.path) !== file || !restoreShortcut(next.shortcuts, removed)) {
+        if (!valid() || !restoreShortcut(next.shortcuts, removed)) {
           new Notice("Quick Access changed. Check your shortcuts before pinning this note again.");
           return null;
         }

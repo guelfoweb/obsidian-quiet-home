@@ -28,6 +28,13 @@ For updates, replace only those three files. Keep `data.json` to preserve your s
 
 </details>
 
+## What’s new in v0.2.4
+
+- Pin folders and subfolders from **Home settings → Quick Access → + Add folder** or use **Pin to Quiet Home** in the folder menu.
+- Tap a folder to show its notes grouped by relative subfolder. Tap again to collapse it. Opening another pinned folder closes the previous one.
+- Drag buttons or cards on Home to reorder them. On touchscreens, hold briefly before dragging. The accent line marks the drop position. Each group saves its order automatically.
+- Keyboard users can focus a shortcut and press **Alt + Left** or **Alt + Right** to move it within its group.
+
 ## What’s new in v0.2.3
 
 - Separate settings screens with automatic saving.
